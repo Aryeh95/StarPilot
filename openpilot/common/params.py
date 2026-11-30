@@ -1,9 +1,11 @@
 import sys
+import os
 import json
 import ctypes
 import weakref
 import builtins
 import datetime
+import tempfile
 from pathlib import Path
 from enum import IntEnum, IntFlag
 
@@ -113,6 +115,23 @@ class UnknownKeyName(Exception):
   pass
 
 
+# Persistent keys added in Python beyond prebuilt libparams_c.so so the device
+# runs without needing an on-device SCons rebuild.
+_EXTRA_PERSISTENT_KEY_SPECS: dict[str, tuple[ParamKeyType, bytes]] = {
+  "PauseLateralOnOverride": (ParamKeyType.BOOL, b"0"),
+  "LeadMarkerStyle": (ParamKeyType.INT, b"0"),
+  "LeadMetricsDistance": (ParamKeyType.BOOL, b"1"),
+  "LeadMetricsDesired": (ParamKeyType.BOOL, b"1"),
+  "LeadMetricsSpeed": (ParamKeyType.BOOL, b"1"),
+  "LeadMetricsTimeGap": (ParamKeyType.BOOL, b"1"),
+  "AdjacentLeadsUI": (ParamKeyType.BOOL, b"1"),
+}
+
+
+def _extra_key_str(key) -> str:
+  return key.decode("utf-8", errors="replace") if isinstance(key, bytes) else str(key)
+
+
 class Params:
   def __init__(self, d=""):
     path = ensure_bytes(params_path(d))
@@ -124,12 +143,48 @@ class Params:
   def __reduce__(self):
     return (type(self), (self.d,))
 
+  def _is_extra_key(self, key) -> str | None:
+    b = ensure_bytes(key)
+    if b"\0" in b or params_check_key(self.p, b):
+      return None
+    name = _extra_key_str(b)
+    return name if name in _EXTRA_PERSISTENT_KEY_SPECS else None
+
+  def _extra_path(self, name: str) -> Path:
+    root = _copy_string(params_get_path(self.p, b"", 0))
+    base = Path(root.decode()) if root else Path(params_path(self.d)) / "d"
+    return base / name
+
+  def _extra_read(self, name: str) -> bytes | None:
+    try:
+      return self._extra_path(name).read_bytes()
+    except OSError:
+      return None
+
+  def _extra_write(self, name: str, value: bytes, block: bool = False) -> None:
+    path = self._extra_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{name}.", dir=str(path.parent))
+    try:
+      with os.fdopen(fd, "wb") as f:
+        f.write(value)
+        if block:
+          f.flush()
+          os.fsync(f.fileno())
+      os.replace(tmp_name, path)
+    finally:
+      if os.path.exists(tmp_name):
+        try:
+          os.unlink(tmp_name)
+        except OSError:
+          pass
+
   def clear_all(self, tx_flag=ParamKeyFlag.ALL):
     params_clear_all(self.p, int(tx_flag))
 
   def check_key(self, key):
     key = ensure_bytes(key)
-    if b"\0" in key or not params_check_key(self.p, key):
+    if b"\0" in key or (not params_check_key(self.p, key) and _extra_key_str(key) not in _EXTRA_PERSISTENT_KEY_SPECS):
       raise UnknownKeyName(key)
     return key
 
@@ -149,10 +204,19 @@ class Params:
       return self._cpp2python(t, default, None, key)
 
   def _default(self, key):
+    if (name := self._is_extra_key(key)) is not None:
+      return _EXTRA_PERSISTENT_KEY_SPECS[name][1]
     return _copy_string(params_get_default(self.p, key))
 
   def get(self, key, block=False, return_default=False):
     k = self.check_key(key)
+    if (name := self._is_extra_key(k)) is not None:
+      t, spec_default = _EXTRA_PERSISTENT_KEY_SPECS[name]
+      default = spec_default if return_default else None
+      value = self._extra_read(name)
+      if value is None or value == b"":
+        return self._cpp2python(t, default, None, key)
+      return self._cpp2python(t, value, default, key)
     t = self.get_type(k)
     default = self._default(k) if return_default else None
     value = _copy_string(params_get(self.p, k, block))
@@ -163,6 +227,10 @@ class Params:
     return self._cpp2python(t, value, default, key)
 
   def get_bool(self, key, block=False):
+    if (name := self._is_extra_key(key)) is not None:
+      _, spec_default = _EXTRA_PERSISTENT_KEY_SPECS[name]
+      raw = self._extra_read(name)
+      return (spec_default if raw is None else raw) == b"1"
     return bool(params_get_bool(self.p, self.check_key(key), block))
 
   def _put_cast(self, key, dat):
@@ -172,25 +240,49 @@ class Params:
     """Write a parameter. block=True waits until it is persisted to disk."""
     k = self.check_key(key)
     value = self._put_cast(k, dat)
+    if (name := self._is_extra_key(k)) is not None:
+      self._extra_write(name, value, block=block)
+      return
     params_put(self.p, k, value, len(value), block)
 
   def put_bool(self, key, val, block=False):
-    params_put_bool(self.p, self.check_key(key), val, block)
+    k = self.check_key(key)
+    if (name := self._is_extra_key(k)) is not None:
+      self._extra_write(name, b"1" if val else b"0", block=block)
+      return
+    params_put_bool(self.p, k, val, block)
 
   def remove(self, key):
-    params_remove(self.p, self.check_key(key))
+    k = self.check_key(key)
+    if (name := self._is_extra_key(k)) is not None:
+      try:
+        self._extra_path(name).unlink()
+      except FileNotFoundError:
+        pass
+      return
+    params_remove(self.p, k)
 
   def get_param_path(self, key=""):
+    if (name := self._is_extra_key(key)) is not None:
+      return str(self._extra_path(name))
     key = ensure_bytes(key)
     return _copy_string(params_get_path(self.p, key, len(key))).decode()
 
   def get_type(self, key):
-    return ParamKeyType(params_get_key_type(self.p, self.check_key(key)))
+    k = self.check_key(key)
+    if (name := self._is_extra_key(k)) is not None:
+      return _EXTRA_PERSISTENT_KEY_SPECS[name][0]
+    return ParamKeyType(params_get_key_type(self.p, k))
 
   def all_keys(self):
     keys = []
     for i in range(params_keys_size(self.p)):
       keys.append(_copy_string(params_key_at(self.p, i)))
+    seen = set(keys)
+    for extra in _EXTRA_PERSISTENT_KEY_SPECS:
+      b = extra.encode()
+      if b not in seen:
+        keys.append(b)
     return keys
 
   def get_default_value(self, key):

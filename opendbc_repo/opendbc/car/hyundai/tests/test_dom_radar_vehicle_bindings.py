@@ -17,7 +17,7 @@ CASES = [
   (CAR.HYUNDAI_KONA_EV_2ND_GEN, 'hyundai_mrr35_radar_generated', 0, 0x3A5, 32, 24),
   (CAR.HYUNDAI_IONIQ_5, 'hyundai_mrr30_radar_generated', 0, 0x210, 16, 32),
   (CAR.HYUNDAI_IONIQ_5_N, 'hyundai_mrr30_radar_generated', 0, 0x210, 16, 32),
-  (CAR.KIA_EV6, 'hyundai_mrr30_radar_generated', 0, 0x210, 16, 32),
+  (CAR.KIA_EV6, 'hyundai_mrr30_radar_generated', 1, 0x210, 16, 32),
   (CAR.GENESIS_GV60_EV_1ST_GEN, 'hyundai_mrr30_radar_generated', 0, 0x210, 16, 32),
 ]
 
@@ -56,6 +56,8 @@ def frames(dbc,bus,start,count,active=True,counter=0):
       values={'1_DISTANCE':42.5 if target else 255.75,'1_LATERAL':-1.5,'1_SPEED':-2.,'2_DISTANCE':255.75}
     elif 'mrr30' in dbc:
       values={'1_STATE':3 if target else 0,'1_LONG_DIST':42.5,'1_LAT_DIST':-1.5,'1_REL_SPEED':-2.,'2_STATE':0}
+    elif '210_21f' in dbc:
+      values={'1_STATE':3 if target else 0,'1_MOTION_STATE':2 if target else 0,'1_LONG_DIST':42.5,'1_LAT_DIST':-1.5,'1_REL_SPEED':-2.,'2_STATE':0}
     elif 'mrr35' in dbc:
       values={'STATE':3 if target else 0,'LONG_DIST':42.5,'LAT_DIST':-1.5,'REL_SPEED':-2.}
     else:
@@ -71,7 +73,8 @@ def frames(dbc,bus,start,count,active=True,counter=0):
 def test_restored_vehicle_actual_track_bank_and_card_wire_publication(identity,dbc,bus,start,count,length):
   cp=params(identity,{start:length},bus)
   radar=RadarInterface(cp)
-  bank=frames(dbc,bus,start,count)
+  frame_dbc='hyundai_radar_210_21f_generated' if identity == CAR.KIA_EV6 else dbc
+  bank=frames(frame_dbc,bus,start,count)
   assert all(len(data)==length for _,data,_ in bank)
   assert radar.update((1_000_000_000,[(address,data,1-bus) for address,data,_ in bank])) is None
   result=radar.update((1_050_000_000,bank))
@@ -88,7 +91,7 @@ def test_restored_vehicle_actual_track_bank_and_card_wire_publication(identity,d
   event=messaging.log_from_bytes(published[0][1])
   assert event.valid and len(event.radarTracks.points)==1
   assert event.radarTracks.points[0].dRel==pytest.approx(42.5)
-  next_result=radar.update((1_100_000_000,frames(dbc,bus,start,count,counter=1)))
+  next_result=radar.update((1_100_000_000,frames(frame_dbc,bus,start,count,counter=1)))
   assert next_result.points[0].trackId==point.trackId
-  empty=radar.update((1_150_000_000,frames(dbc,bus,start,count,False,counter=2)))
+  empty=radar.update((1_150_000_000,frames(frame_dbc,bus,start,count,False,counter=2)))
   assert empty is not None and len(empty.points)==0

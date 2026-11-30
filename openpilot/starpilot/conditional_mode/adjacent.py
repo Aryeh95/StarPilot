@@ -203,19 +203,20 @@ def evaluate(frame: AdjacentFrame) -> AdjacentObservation:
   left = None
   right = None
   ambiguous = False
-  if not frame.standstill:
-    for track in frame.tracks:
-      if track.speed_mps < 1.0 or track.track_id in frame.primary_track_ids or track.distance_m > coverage:
-        continue
-      model_y = -track.lateral_m
-      candidate = AdjacentCandidate(track.track_id, track.distance_m, track.lateral_m, track.speed_mps)
-      if model_y < _at(left_x, left_y, track.distance_m):
-        if left is None or track.distance_m < left.distance_m:
-          left = candidate
+  for track in frame.tracks:
+    if track.speed_mps < 1.0 or track.track_id in frame.primary_track_ids or track.distance_m > coverage:
+      continue
+    model_y = -track.lateral_m
+    candidate = AdjacentCandidate(track.track_id, track.distance_m, track.lateral_m, track.speed_mps)
+    if model_y < _at(left_x, left_y, track.distance_m):
+      if left is None or track.distance_m < left.distance_m:
+        left = candidate
+      if not frame.standstill:
         ambiguous |= abs(track.lateral_m) <= 5.5 and track.speed_mps > 1.0 and track.distance_m < max_distance
-      if model_y > _at(right_x, right_y, track.distance_m):
-        if right is None or track.distance_m < right.distance_m:
-          right = candidate
+    if model_y > _at(right_x, right_y, track.distance_m):
+      if right is None or track.distance_m < right.distance_m:
+        right = candidate
+      if not frame.standstill:
         ambiguous |= abs(track.lateral_m) <= 5.5 and track.speed_mps > 1.0 and track.distance_m < max_distance
   observed = min(
     frame.radar.producer_ns,

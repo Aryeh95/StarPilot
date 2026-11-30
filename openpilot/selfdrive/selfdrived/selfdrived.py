@@ -743,7 +743,10 @@ class SelfdriveD:
     # Check for FCW
     stock_long_is_braking = self.enabled and not self.CP.openpilotLongitudinalControl and CS.aEgo < -1.25
     model_fcw = self.sm['modelV2'].meta.hardBrakePredicted and not CS.brakePressed and not stock_long_is_braking
-    planner_fcw = self.sm['longitudinalPlan'].fcw and self.enabled
+    # the planner's FCW means openpilot's own longitudinal plan can't avoid the lead. with stock
+    # longitudinal that plan is never executed (the car's ACC brakes later with a shorter gap),
+    # so it false-alarms in traffic; model FCW and stock FCA/AEB still cover stock longitudinal.
+    planner_fcw = self.sm['longitudinalPlan'].fcw and self.enabled and self.CP.openpilotLongitudinalControl
     if (planner_fcw or model_fcw) and not self.CP.notCar:
       self.events.add(EventName.fcw)
 
@@ -2491,7 +2494,7 @@ class SelfdriveD:
       # Lateral-only operation keeps ordinary longitudinal faults visible.
       self.aol_soft_takeover_alert = True
     if (self.aol_replay and intent is not None and intent.lateralArmed and
-        CS.steerFaultTemporary and not CS.steerFaultPermanent and (not CS.steeringPressed or self.CP.brand == 'hyundai')):
+        CS.steerFaultTemporary and not CS.steerFaultPermanent and not CS.steeringPressed):
       # An armed AOL session still needs the ordinary temporary-steering warning
       # while actual steering is suspended and the stock state machine is off.
       # HKG needs the event to retain intent through temporary EPS withdrawal.

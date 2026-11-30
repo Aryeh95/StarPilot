@@ -410,7 +410,10 @@ def main() -> None:
 
   # *** setup messaging
   sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks'], poll='modelV2')
-  adjacent_enabled = feature_enabled(params, CP, 'conditional', os.environ) and 'REPLAY' not in os.environ
+  adjacent_enabled = (
+    (feature_enabled(params, CP, 'conditional', os.environ) or (not CP.radarUnavailable and params.get_bool('AdjacentLeadsUI')))
+    and 'REPLAY' not in os.environ
+  )
   pm = messaging.PubMaster(['radarState', 'starpilotRadarState'] if adjacent_enabled else ['radarState'])
 
   from opendbc.car.honda.bosch_a_radar import VERIFIED_BOSCH_A_CARS

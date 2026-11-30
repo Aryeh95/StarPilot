@@ -23,6 +23,7 @@ class CarEvents:
     from opendbc.car.gm.values import is_volt_cc_profile
     self.volt_cc_profile = CP.brand == "gm" and is_volt_cc_profile(CP)
     self.steering_unpressed = 0
+    self.override_hold = 0
     self.low_speed_alert = False
     self.no_steer_warning = False
     self.silent_steer_warning = True
@@ -176,14 +177,26 @@ class CarEvents:
 
     # Handle permanent and temporary steering faults
     self.steering_unpressed = 0 if CS.steeringPressed else self.steering_unpressed + 1
+    # Hold an override flag for a short tail after the driver stops applying torque.
+    # Hyundai (and others) raise a temporary EPS fault when the driver overrides, and it
+    # can linger past the press or trip just under the steeringPressed threshold;
+    # keep such faults silent so they don't alert unnecessarily.
+    if CS.steeringPressed:
+      self.override_hold = int(2.5 / DT_CTRL)
+    elif self.override_hold > 0:
+      self.override_hold -= 1
+
     if CS.steerFaultTemporary:
       if CS.steeringPressed and (not CS_prev.steerFaultTemporary or self.no_steer_warning):
         self.no_steer_warning = True
       else:
         self.no_steer_warning = False
 
+        # override-induced fault: no alert needed during override or its tail
+        if self.override_hold > 0:
+          self.silent_steer_warning = True
         # if the user overrode recently, show a less harsh alert
-        if self.silent_steer_warning or CS.standstill or self.steering_unpressed < int(1.5 / DT_CTRL):
+        elif self.silent_steer_warning or CS.standstill or self.steering_unpressed < int(1.5 / DT_CTRL):
           self.silent_steer_warning = True
           events.add(EventName.steerTempUnavailableSilent)
         else:

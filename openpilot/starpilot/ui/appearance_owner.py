@@ -8,8 +8,9 @@ import math
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.onroad_customization import MAX_BYTES, PARAM_KEY, decode_document, default_document
-from openpilot.starpilot.ui.appearance_preferences import (CAMERA_LABELS, DEFAULTS, LEAD_INFO_LABELS, MAX_RAW_BYTES,
-                                                          RETIRED_DISPLAY_KEYS, read_camera_view, read_lead_info, read_visibility)
+from openpilot.starpilot.ui.appearance_preferences import (CAMERA_LABELS, DEFAULTS, LEAD_INFO_LABELS, LEAD_MARKER_STYLE_LABELS,
+                                                          MAX_RAW_BYTES, RETIRED_DISPLAY_KEYS, read_camera_view, read_lead_info,
+                                                          read_lead_marker_style, read_visibility)
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest, FeatureSettingsState
 from openpilot.starpilot.ui.presentation import Profile
 
@@ -22,7 +23,13 @@ LABELS = {
   "DriverCamera": "Driver Camera on Reverse",
   "StockConfidenceBallWidget": "Use StarPilot Widgets",
   "HideLeadMarker": "Lead Indicator",
+  "LeadMarkerStyle": "Lead Marker Style",
   "LeadInfo": "Lead Info",
+  "LeadMetricsDistance": "Lead Distance",
+  "LeadMetricsDesired": "Desired Follow Distance",
+  "LeadMetricsSpeed": "Lead Speed",
+  "LeadMetricsTimeGap": "Time Gap",
+  "AdjacentLeadsUI": "Adjacent Lead Tracking",
   "SignalMetrics": "C4 amber signal border",
   "BlindSpotMetrics": "C4 red blind-spot border",
 }
@@ -35,10 +42,15 @@ class AppearanceOwner:
 
   def snapshot(self, profile: Profile, *, include_large: bool = False) -> FeatureSettingsState:
     parked = self.parked()
-    compact_only = ("StockConfidenceBallWidget", "DriverCamera", "HideLeadMarker", "LeadInfo")
-    keys = tuple(key for key in DEFAULTS if key not in compact_only and key in LABELS) if profile == Profile.LARGE else \
+    large_order = ("DeveloperSidebar", "HidePersonalityAlerts", "ShowBrakeStatus",
+                   "HideLeadMarker", "LeadMarkerStyle", "LeadInfo",
+                   "LeadMetricsDistance", "LeadMetricsDesired", "LeadMetricsSpeed", "LeadMetricsTimeGap",
+                   "AdjacentLeadsUI", "BlindSpotMetrics", "SignalMetrics")
+    keys = large_order if profile == Profile.LARGE else \
       ("DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus",
-       "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics")
+       "HideLeadMarker", "LeadMarkerStyle", "LeadInfo",
+       "LeadMetricsDistance", "LeadMetricsDesired", "LeadMetricsSpeed", "LeadMetricsTimeGap",
+       "AdjacentLeadsUI", "SignalMetrics", "BlindSpotMetrics")
     if profile == Profile.COMPACT and include_large:
       keys = ("DeveloperSidebar", *keys)
     rows = []
@@ -61,6 +73,20 @@ class AppearanceOwner:
                                reason="" if valid else "Saved choice cannot be read" if not readable else "Choose Off to repair",
                                repair_value="Off" if readable and not valid else ""))
         continue
+      if key == "LeadMarkerStyle":
+        saved_style = read_lead_marker_style(self.params)
+        marker = read_visibility(self.params, "HideLeadMarker")
+        valid = saved_style.value is not None and saved_style.readable
+        marker_on = marker.readable and marker.value is False
+        rows.append(FeatureRow(key, LABELS[key], LEAD_MARKER_STYLE_LABELS[saved_style.value] if valid else "Invalid saved choice",
+                               source=saved_style.raw, choices=LEAD_MARKER_STYLE_LABELS if valid else (),
+                               available=parked and saved_style.readable and marker_on,
+                               reason="Turn on Lead Indicator first" if not marker_on else
+                                      "Saved choice cannot be read" if not saved_style.readable else
+                                      "Choose Standard to repair" if not valid else "",
+                               dependencies=(("HideLeadMarker", marker.raw),),
+                               repair_value="Standard" if saved_style.readable and not valid else ""))
+        continue
       if key == "LeadInfo":
         saved = read_lead_info(self.params)
         marker = read_visibility(self.params, "HideLeadMarker")
@@ -75,6 +101,21 @@ class AppearanceOwner:
                                dependencies=(("HideLeadMarker", marker.raw),),
                                repair_value="Off" if saved.readable and not valid else ""))
         continue
+      if key in ("LeadMetricsDistance", "LeadMetricsDesired", "LeadMetricsSpeed", "LeadMetricsTimeGap"):
+        saved = read_visibility(self.params, key)
+        info = read_lead_info(self.params)
+        marker = read_visibility(self.params, "HideLeadMarker")
+        valid = saved.value is not None and saved.readable
+        info_on = marker.readable and marker.value is False and info.readable and info.flag.value is True
+        value = ("On" if saved.value else "Off") if valid else "Invalid saved choice"
+        repair = ("On" if DEFAULTS[key] else "Off") if saved.readable and not valid else ""
+        rows.append(FeatureRow(key, LABELS[key], value, source=saved.raw, choices=("Off", "On"),
+                               available=parked and saved.readable and info_on,
+                               dependencies=(("HideLeadMarker", marker.raw), ("LeadInfo", info.flag.raw)),
+                               reason="Turn on Lead Info first" if not info_on else
+                                      "" if valid else "Saved choice cannot be read" if not saved.readable else "Choose default to repair",
+                               repair_value=repair))
+        continue
       saved = read_visibility(self.params, key)
       valid = saved.value is not None and saved.readable
       displayed = not saved.value if key in ("HideLeadMarker", "StockConfidenceBallWidget") else saved.value
@@ -86,7 +127,7 @@ class AppearanceOwner:
                              available=parked and saved.readable, reason=reason, repair_value=repair))
     defaults = {key: ('On' if (not value if key in ('HideLeadMarker', 'StockConfidenceBallWidget') else value) else 'Off')
                 for key, value in DEFAULTS.items()}
-    defaults.update(CameraView='Standard', LeadInfo='Off')
+    defaults.update(CameraView='Standard', LeadInfo='Off', LeadMarkerStyle='Standard')
     rows = tuple(replace(row, default_value=defaults[row.key]) if row.key in defaults else row for row in rows)
     raw, document = self._motion_source()
     # Galaxy edits this same switch in its per-screen widget editor.
@@ -160,7 +201,21 @@ class AppearanceOwner:
       return self._save_wheel_feedback(request)
     if request.key == "LeadInfo":
       return self._save_lead_info(request)
-    if request.key == "CameraView" and request.value in CAMERA_LABELS:
+    if request.key == "LeadMarkerStyle" and request.value in LEAD_MARKER_STYLE_LABELS:
+      marker = read_visibility(self.params, "HideLeadMarker")
+      if not marker.readable or marker.value is not False or request.dependencies != (("HideLeadMarker", marker.raw),):
+        return False
+      raw = str(LEAD_MARKER_STYLE_LABELS.index(request.value)).encode()
+      max_bytes = 8
+    elif request.key in ("LeadMetricsDistance", "LeadMetricsDesired", "LeadMetricsSpeed", "LeadMetricsTimeGap") and request.value in ("Off", "On"):
+      marker = read_visibility(self.params, "HideLeadMarker")
+      info = read_lead_info(self.params)
+      if (not marker.readable or marker.value is not False or not info.readable or info.flag.value is not True or
+          request.dependencies != (("HideLeadMarker", marker.raw), ("LeadInfo", info.flag.raw))):
+        return False
+      raw = b"1" if request.value == "On" else b"0"
+      max_bytes = MAX_RAW_BYTES
+    elif request.key == "CameraView" and request.value in CAMERA_LABELS:
       raw = str(CAMERA_LABELS.index(request.value)).encode()
       max_bytes = 8
     elif request.key in DEFAULTS and request.key not in RETIRED_DISPLAY_KEYS and request.value in ("Off", "On"):

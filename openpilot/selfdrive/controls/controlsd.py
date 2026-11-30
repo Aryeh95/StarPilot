@@ -474,7 +474,7 @@ class Controls:
     pause_now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
     self.lateral_pause.refresh(pause_now_ns)
     pause_allowed = True
-    if self.lateral_pause.settings.speed_mps > 0:
+    if self.lateral_pause.settings.speed_mps > 0 or self.lateral_pause.settings.override:
       device = self.sm['deviceState']
       device_ns = int(self.sm.logMonoTime['deviceState'])
       pause_drive = (

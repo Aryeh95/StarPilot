@@ -31,7 +31,8 @@ CASES = [('HYUNDAI_IONIQ', 'hyundai_kia_mando_front_radar_generated', 1, 1280, 3
  ('KIA_NIRO_PHEV', 'hyundai_kia_mando_front_radar_generated', 1, 1280, 32, 8, False),
  ('KIA_NIRO_PHEV_2022', 'hyundai_kia_mando_front_radar_generated', 1, 1280, 32, 8, False),
  ('KIA_XCEED_PHEV', 'hyundai_kia_mando_front_radar_generated', 1, 1280, 32, 8, False),
- ('KIA_EV6', 'hyundai_mrr30_radar_generated', 0, 528, 16, 32, False),
+ ('KIA_EV6', 'hyundai_radar_210_21f_generated', 1, 528, 16, 32, False),
+ ('KIA_EV6', 'hyundai_radar_210_21f_generated', 0, 528, 16, 32, True),
  ('KIA_EV6_2025', 'hyundai_mrr30_radar_generated', 0, 528, 16, 32, False),
  ('KIA_EV9', 'hyundai_mrr35_radar_generated', 0, 933, 32, 24, False),
  ('GENESIS_GV60_EV_1ST_GEN', 'hyundai_mrr30_radar_generated', 0, 528, 16, 32, False),
@@ -103,9 +104,17 @@ def test_original_vehicle_last_target_reaches_card_and_is_retired(name, dbc, bus
   radar = RadarInterface(cp)
   frames = bank(dbc, bus, start, count)
   assert all(len(data) == length for _, data, _ in frames)
-  expected_payload = bytes.fromhex(FROZEN_LAST_TARGETS[dbc])
-  assert frames[-1][1] == expected_payload
-  frames[-1] = (frames[-1][0], expected_payload, frames[-1][2])
+  if name == 'KIA_EV6':
+    # EV6 enforces MOTION_STATE filtering via hyundai_radar_210_21f_generated.
+    packer = CANPacker(dbc)
+    frames[-1] = packer.make_can_msg(f'RADAR_TRACK_{start + count - 1:x}', bus, {
+      '1_STATE': 0, '2_STATE': 3, '2_MOTION_STATE': 2,
+      '2_LONG_DIST': 42.5, '2_LAT_DIST': -1.5, '2_REL_SPEED': -2.,
+    })
+  else:
+    expected_payload = bytes.fromhex(FROZEN_LAST_TARGETS[dbc])
+    assert frames[-1][1] == expected_payload
+    frames[-1] = (frames[-1][0], expected_payload, frames[-1][2])
   wrong_bus_frames = [(address, data, 1 - bus) for address, data, _ in frames]
   assert radar.update([(1_000_000_000, wrong_bus_frames)]) is None
   result = radar.update([(1_050_000_000, frames)])
@@ -125,7 +134,16 @@ def test_original_vehicle_last_target_reaches_card_and_is_retired(name, dbc, bus
   wire_point = event.radarTracks.points[0]
   assert wire_point.trackId == point.trackId
   assert (wire_point.dRel, wire_point.yRel, wire_point.vRel) == pytest.approx((point.dRel, point.yRel, point.vRel))
-  repeated = radar.update([(1_100_000_000, bank(dbc, bus, start, count, counter=1))])
+  if name == 'KIA_EV6':
+    rep_packer = CANPacker(dbc)
+    repeated_bank = bank(dbc, bus, start, count, active=False, counter=1)
+    repeated_bank[-1] = rep_packer.make_can_msg(f'RADAR_TRACK_{start + count - 1:x}', bus, {
+      '1_STATE': 0, '2_STATE': 3, '2_MOTION_STATE': 2,
+      '2_LONG_DIST': 42.5, '2_LAT_DIST': -1.5, '2_REL_SPEED': -2., 'COUNTER': 1,
+    })
+  else:
+    repeated_bank = bank(dbc, bus, start, count, counter=1)
+  repeated = radar.update([(1_100_000_000, repeated_bank)])
   assert repeated is not None and repeated.points[0].trackId == point.trackId
   removed = radar.update([(1_150_000_000, bank(dbc, bus, start, count, active=False, counter=2))])
   assert removed is not None and not removed.points

@@ -624,6 +624,8 @@ class FeatureSettingsOwner:
     if key in SLC_OFFSET_KEYS or key in ("ForceStopDistanceOffset", *ADVANCE_KEYS):
       return "0"
     value = self.params.get_default_value(key)
+    if isinstance(value, bool):
+      return "1" if value else "0"
     return str(value) if value is not None else ""
 
   def _value(self, key: str) -> tuple[str, bytes | None, bool]:
@@ -727,6 +729,12 @@ class FeatureSettingsOwner:
     rows.insert(1, replace(toggle, capability=common.capability, vehicle_fingerprint=common.vehicle_fingerprint,
                            dependencies=common.dependencies,
                            reason="Otherwise pauses below the threshold with or without a signal. Applies within one second."))
+    override_toggle = self._bool_row("PauseLateralOnOverride", "Pause steering on override", allowed and unit_valid)
+    if not override_toggle.choices and self._readable("PauseLateralOnOverride") and self.authority("parked_preferences"):
+      override_toggle = replace(override_toggle, available=allowed and unit_valid, repair_value="Off")
+    rows.append(replace(override_toggle, capability=common.capability, vehicle_fingerprint=common.vehicle_fingerprint,
+                        dependencies=common.dependencies,
+                        reason="Pauses steering torque while you are actively turning the wheel. Applies within one second."))
     return rows
 
   def _apply_lateral_pause(self, request: FeatureSettingsRequest) -> bool:
@@ -738,7 +746,7 @@ class FeatureSettingsOwner:
               row.display_unit == request.display_unit and request.related_source is None and not request.direction)
     if not authorized():
       return False
-    if request.key == "PauseLateralOnSignal":
+    if request.key in ("PauseLateralOnSignal", "PauseLateralOnOverride"):
       if request.value not in ("Off", "On"):
         return False
       raw = b"1" if request.value == "On" else b"0"

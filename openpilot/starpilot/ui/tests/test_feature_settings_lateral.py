@@ -91,6 +91,12 @@ class LateralFeatureSettingsTests(unittest.TestCase):
       self.assertFalse(self.owner.apply(replace(request, value='5')))
       self.assertTrue(self.owner.apply(request))
       self.params.put('PauseLateralSpeed', 0., block=True)
+      override_row = self.row('aol', 'PauseLateralOnOverride')
+      self.assertEqual(override_row.value, 'Off')
+      self.assertTrue(self.owner.apply(required_change(override_row)))
+      self.assertTrue(self.params.get_bool('PauseLateralOnOverride'))
+      self.assertTrue(self.owner.apply(required_change(self.row('aol', 'PauseLateralOnOverride'), -1)))
+      self.assertFalse(self.params.get_bool('PauseLateralOnOverride'))
 
   def test_default_clears_only_selected_torque_override_and_rejects_stale_source(self):
     self.assertTrue(self.owner.apply(required_change(self.row("torque/developer", "torque:factor:value"))))
@@ -384,7 +390,7 @@ class LateralFeatureSettingsTests(unittest.TestCase):
       return self.owner.snapshot(page, parked=True, system_long=True, lateral_context=True, metric=False)
     self.assertIn("wheel", [row.page for row in snapshot("hub").rows])
     self.assertEqual({row.key for row in snapshot("aol").rows},
-                     {"AlwaysOnLateral", "AolBrakePauseSpeedMps", "PauseLateralSpeed", "PauseLateralOnSignal", "LateralResumeDelay"})
+                     {"AlwaysOnLateral", "AolBrakePauseSpeedMps", "PauseLateralSpeed", "PauseLateralOnSignal", "LateralResumeDelay", "PauseLateralOnOverride"})
     self.assertIn("wheel:LKASButtonControl", {row.key for row in snapshot("wheel").rows})
     self.cp = interfaces["TOYOTA_COROLLA_TSS2"].get_non_essential_params("TOYOTA_COROLLA_TSS2")
     self.assertFalse(any(row.key.endswith("ModeButtonControl") for row in snapshot("wheel").rows))

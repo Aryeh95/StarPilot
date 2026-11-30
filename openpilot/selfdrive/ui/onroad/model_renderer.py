@@ -4,6 +4,7 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.cereal import messaging
 from opendbc.car.structs import car
 from dataclasses import dataclass, field
+from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.starpilot.ui.appearance_preferences import format_lead_info
@@ -119,6 +120,9 @@ class ModelRenderer(ModelGeometry, Widget):
     self._lane_centering_direction = 0
     self._road_edge_stds = np.zeros(2, dtype=np.float32)
     self._lead_vehicles = [LeadVehicle(), LeadVehicle()]
+    self._adjacent_lead_vehicles = [LeadVehicle(), LeadVehicle()]
+    self._lead_marker_style = 0
+    self._lead_label_rects: list[rl.Rectangle] = []
     # (show marker, LeadInfoMode, metric) from a screen with its own lead choices; None keeps the stock chevrons.
     self.lead_display: tuple[bool, int, bool | None] | None = None
     self._path_offset_z = HEIGHT_INIT[0]
@@ -146,7 +150,9 @@ class ModelRenderer(ModelGeometry, Widget):
     self.road_style = {}
 
     # Get longitudinal control setting from car parameters
-    if car_params := Params().get("CarParams"):
+    self._params = Params()
+    self._lead_marker_style = max(0, min(2, self._params.get("LeadMarkerStyle", return_default=True) or 0))
+    if car_params := self._params.get("CarParams"):
       cp = messaging.log_from_bytes(car_params, car.CarParams)
       self._longitudinal_control = cp.openpilotLongitudinalControl
 
@@ -183,10 +189,23 @@ class ModelRenderer(ModelGeometry, Widget):
     lead_display = self.lead_display
     show_lead = self._longitudinal_control if lead_display is None else lead_display[0]
     render_lead_indicator = show_lead and radar_state is not None
+    params = getattr(self, "_params", None)
+    if params is not None:
+      if sm.updated.get("carParams") or not hasattr(self, "_lead_style_frame"):
+        self._lead_style_frame = 0
+      self._lead_style_frame += 1
+      if self._lead_style_frame == 1 or self._lead_style_frame % 30 == 0:
+        self._lead_marker_style = max(0, min(2, params.get("LeadMarkerStyle", return_default=True) or 0))
+        self._adjacent_leads_enabled = params.get_bool("AdjacentLeadsUI")
+
+    adjacent_state = (sm['starpilotRadarState']
+                      if (getattr(self, "_adjacent_leads_enabled", True) and
+                          sm.valid.get("starpilotRadarState", False))
+                      else None)
 
     # Update model data when needed
     model_updated = sm.updated['modelV2']
-    if model_updated or sm.updated['radarState'] or self._transform_dirty:
+    if model_updated or sm.updated['radarState'] or sm.updated.get('starpilotRadarState', False) or self._transform_dirty:
       if model_updated:
         self._update_raw_points(model)
 
@@ -197,19 +216,31 @@ class ModelRenderer(ModelGeometry, Widget):
       self._update_model(lead_one, path_x_array, update_lane_geometry=model_updated or self._transform_dirty)
       if render_lead_indicator:
         self._update_leads(radar_state, path_x_array)
+      if adjacent_state is not None:
+        self._update_adjacent_leads(adjacent_state, path_x_array)
+      else:
+        self._adjacent_lead_vehicles = [LeadVehicle(), LeadVehicle()]
       self._transform_dirty = False
 
     # Draw elements
     self._draw_lane_lines()
     self._draw_path(sm)
 
+    self._lead_label_rects = []
+    info_mode = lead_display[1] if lead_display is not None else 0
+    info_metric = lead_display[2] if lead_display is not None else None
     if render_lead_indicator and radar_state:
-      self._draw_lead_indicator()
-      if lead_display is not None and self._lead_vehicles[0].chevron:
-        text = format_lead_info(lead_one, lead_display[1], lead_display[2])
-        if text:
-          self._draw_lead_info(self._lead_vehicles[0], text)
+      self._draw_lead_indicator(radar_state, info_mode=info_mode, info_metric=info_metric)
+    if adjacent_state is not None:
+      self._draw_adjacent_leads(adjacent_state, info_mode=info_mode, info_metric=info_metric)
 
+
+  @staticmethod
+  def _should_skip_secondary_lead(leads, index: int) -> bool:
+    return (index == 1 and len(leads) >= 2 and
+            bool(leads[0] and getattr(leads[0], "present", False)) and
+            bool(leads[1] and getattr(leads[1], "present", False)) and
+            abs(leads[0].dRel - leads[1].dRel) <= 3.0)
 
   def _update_leads(self, radar_state, path_x_array):
     """Update positions of lead vehicles"""
@@ -217,6 +248,8 @@ class ModelRenderer(ModelGeometry, Widget):
     leads = [radar_state.leadOne, radar_state.leadTwo]
 
     for i, lead_data in enumerate(leads):
+      if self._should_skip_secondary_lead(leads, i):
+        continue
       if lead_data and lead_data.present:
         d_rel, y_rel, v_rel = lead_data.dRel, lead_data.yRel, lead_data.vRel
         idx = self._get_path_length_idx(path_x_array, d_rel)
@@ -226,6 +259,23 @@ class ModelRenderer(ModelGeometry, Widget):
         point = self._map_to_screen(d_rel, -y_rel, z + self._path_offset_z)
         if point:
           self._lead_vehicles[i] = self._update_lead_vehicle(d_rel, v_rel, point, self._rect)
+
+  def _update_adjacent_leads(self, starpilot_radar_state, path_x_array):
+    self._adjacent_lead_vehicles = [LeadVehicle(), LeadVehicle()]
+    qa = getattr(starpilot_radar_state, "qualifiedAdjacent", None)
+    if qa is None:
+      return
+    v_ego = max(getattr(ui_state.sm["carState"], "vEgo", 0.0), 0.0) if ui_state.sm.valid.get("carState", False) else 0.0
+    for i, candidate in enumerate((qa.left, qa.right)):
+      if candidate and getattr(candidate, "present", False):
+        d_rel = float(candidate.distanceM)
+        y_rel = float(candidate.lateralM)
+        v_rel = float(candidate.speedMps) - v_ego
+        idx = self._get_path_length_idx(path_x_array, d_rel)
+        z = self._path.raw_points[idx, 2] if idx < len(self._path.raw_points) else 0.0
+        point = self._map_to_screen(d_rel, -y_rel, z + self._path_offset_z)
+        if point:
+          self._adjacent_lead_vehicles[i] = self._update_lead_vehicle(d_rel + abs(y_rel), v_rel, point, self._rect)
 
   def _update_model(self, lead, path_x_array, *, update_lane_geometry: bool = True):
     """Update model visualization data based on model message"""
@@ -321,14 +371,19 @@ class ModelRenderer(ModelGeometry, Widget):
       fill_alpha = min(fill_alpha, 255)
 
     # Calculate size and position
-    sz = np.clip((25 * 30) / (d_rel / 3 + 30), 15.0, 30.0) * 2.35
+    # lead marker style: 0 = standard, 1 = compact (~2/3 size, lighter glow), 2 = minimal (small, no glow)
+    marker_style = getattr(self, "_lead_marker_style", 0)
+    style_scale = 0.65 if marker_style == 1 else (0.45 if marker_style == 2 else 1.0)
+    sz = np.clip((25 * 30) / (d_rel / 3 + 30), 15.0, 30.0) * 2.35 * style_scale
     x = np.clip(point[0], 0.0, rect.width - sz / 2)
     y = min(point[1], rect.height - sz * 0.6)
 
-    g_xo = sz / 5
-    g_yo = sz / 10
-
-    glow = [(x + (sz * 1.35) + g_xo, y + sz + g_yo), (x, y - g_yo), (x - (sz * 1.35) - g_xo, y + sz + g_yo)]
+    if marker_style == 2:
+      glow = []
+    else:
+      g_xo = sz / 8 if marker_style == 1 else sz / 5
+      g_yo = sz / 16 if marker_style == 1 else sz / 10
+      glow = [(x + (sz * 1.35) + g_xo, y + sz + g_yo), (x, y - g_yo), (x - (sz * 1.35) - g_xo, y + sz + g_yo)]
     chevron = [(x + (sz * 1.25), y + sz), (x, y), (x - (sz * 1.25), y + sz)]
 
     return LeadVehicle(glow=glow, chevron=chevron, fill_alpha=int(fill_alpha))
@@ -407,23 +462,200 @@ class ModelRenderer(ModelGeometry, Widget):
       gradient = self._default_path_gradient
       draw_polygon(self._rect, self._path.projected_points, gradient=gradient)
 
-  def _draw_lead_indicator(self):
-    # Draw lead vehicles if available
-    for lead in self._lead_vehicles:
-      if not lead.glow or not lead.chevron:
+  def _draw_lead_indicator(self, radar_state=None, *, info_mode: int = 0, info_metric: bool | None = None):
+    leads = [radar_state.leadOne, radar_state.leadTwo] if radar_state is not None else []
+    style = getattr(self, "road_style", {})
+    custom_glow = lead_marker_color(style, 1.0)
+
+    for i, lead in enumerate(self._lead_vehicles):
+      if self._should_skip_secondary_lead(leads, i):
+        continue
+      if not lead.chevron:
         continue
 
-      style = self.road_style
-      glow = lead_marker_color(style, 1.0)
-      fill = lead_marker_color(style, lead.fill_alpha / 255)
-      rl.draw_triangle_fan(lead.glow, len(lead.glow), glow if glow is not None else rl.Color(218, 202, 37, 255))
-      rl.draw_triangle_fan(lead.chevron, len(lead.chevron), fill if fill is not None else rl.Color(201, 34, 49, lead.fill_alpha))
+      lead_data = leads[i] if i < len(leads) else None
+      custom_fill = lead_marker_color(style, lead.fill_alpha / 255)
+      if custom_fill is not None:
+        fill_color = custom_fill
+        base_color = lead_marker_color(style, 1.0) or custom_fill
+      elif lead_data is not None and getattr(lead_data, "present", False):
+        # Green = radar-measured track, orange = vision-estimated fallback
+        is_radar = getattr(lead_data, "radar", False)
+        base_color = rl.Color(46, 204, 113, 255) if is_radar else rl.Color(255, 165, 0, 255)
+        fill_color = rl.Color(base_color.r, base_color.g, base_color.b, lead.fill_alpha)
+      else:
+        base_color = rl.Color(201, 34, 49, 255)
+        fill_color = rl.Color(201, 34, 49, lead.fill_alpha)
+
+      if lead.glow:
+        rl.draw_triangle_fan(lead.glow, len(lead.glow), custom_glow if custom_glow is not None else rl.Color(218, 202, 37, 255))
+      rl.draw_triangle_fan(lead.chevron, len(lead.chevron), fill_color)
+
+      if info_mode and lead_data is not None and getattr(lead_data, "present", False):
+        self._draw_lead_metrics(False, lead.chevron, lead_data, base_color, info_mode=info_mode, metric=info_metric)
+
+  def _draw_adjacent_leads(self, starpilot_radar_state, *, info_mode: int = 0, info_metric: bool | None = None):
+    qa = getattr(starpilot_radar_state, "qualifiedAdjacent", None)
+    if qa is None:
+      return
+    blue_color = rl.Color(0, 150, 255, 255)
+    purple_color = rl.Color(180, 0, 255, 255)
+    v_ego = max(getattr(ui_state.sm["carState"], "vEgo", 0.0), 0.0) if ui_state.sm.valid.get("carState", False) else 0.0
+    adjacent_vehicles = getattr(self, "_adjacent_lead_vehicles", ())
+    for idx, (candidate, color) in enumerate(((qa.left, blue_color), (qa.right, purple_color))):
+      if idx >= len(adjacent_vehicles) or not candidate or not getattr(candidate, "present", False):
+        continue
+      lead = adjacent_vehicles[idx]
+      if not lead.chevron:
+        continue
+      if lead.glow:
+        rl.draw_triangle_fan(lead.glow, len(lead.glow), rl.Color(218, 202, 37, 255))
+      rl.draw_triangle_fan(lead.chevron, len(lead.chevron), rl.Color(color.r, color.g, color.b, lead.fill_alpha))
+      if info_mode:
+        v_lead = max(float(candidate.speedMps), 0.0)
+        lead_proxy = type("_AdjLead", (), {
+          "present": True, "dRel": float(candidate.distanceM), "yRel": float(candidate.lateralM),
+          "vLead": v_lead, "vRel": v_lead - v_ego,
+        })()
+        self._draw_lead_metrics(True, lead.chevron, lead_proxy, color, info_mode=info_mode, metric=info_metric)
+
+  @staticmethod
+  def _rects_collide(a, b) -> bool:
+    return (a.x < b.x + b.width and a.x + a.width > b.x and
+            a.y < b.y + b.height and a.y + a.height > b.y)
+
+  @classmethod
+  def _place_lead_label_rect(cls, padded_rect, line_height: float, margin: float,
+                             bounds_x: float, bounds_w: float, placed_rects: list):
+    def collides(rect) -> bool:
+      return any(cls._rects_collide(rect, placed) for placed in placed_rects)
+
+    if not placed_rects or not collides(padded_rect):
+      return padded_rect, False
+
+    anchor_x = placed_rects[0].x + placed_rects[0].width / 2.0
+    push_left = (padded_rect.x + padded_rect.width / 2.0) < anchor_x
+
+    shifted = rl.Rectangle(padded_rect.x, padded_rect.y, padded_rect.width, padded_rect.height)
+    for _ in range(3):
+      if not collides(shifted):
+        break
+      for placed in placed_rects:
+        if cls._rects_collide(shifted, placed):
+          dx = (placed.x - margin - (shifted.x + shifted.width)) if push_left else (placed.x + placed.width + margin - shifted.x)
+          shifted = rl.Rectangle(shifted.x + dx, shifted.y, shifted.width, shifted.height)
+
+    if shifted.x >= bounds_x and (shifted.x + shifted.width) <= (bounds_x + bounds_w) and not collides(shifted):
+      return shifted, True
+
+    dropped = rl.Rectangle(padded_rect.x, padded_rect.y, padded_rect.width, padded_rect.height)
+    for _ in range(4):
+      if not collides(dropped):
+        break
+      dropped = rl.Rectangle(dropped.x, dropped.y + line_height + margin, dropped.width, dropped.height)
+    return dropped, True
+
+  def _draw_lead_metrics(self, adjacent: bool, chevron, lead_data, marker_color=None,
+                         *, info_mode: int = 1, metric: bool | None = None) -> None:
+    is_metric = ui_state.is_metric if metric is None else bool(metric)
+    distance_unit = "m" if is_metric else "ft"
+    distance_conversion = 1.0 if is_metric else CV.METER_TO_FOOT
+    speed_unit = " km/h" if is_metric else " mph"
+    speed_conversion = CV.MS_TO_KPH if is_metric else CV.MS_TO_MPH
+
+    y_rel = float(getattr(lead_data, "yRel", 0.0))
+    lead_distance = float(lead_data.dRel) + (abs(y_rel) if adjacent else 0.0)
+    lead_speed = max(float(getattr(lead_data, "vLead", 0.0)), 0.0)
+
+    params = getattr(self, "_params", None)
+    show_distance = params.get_bool("LeadMetricsDistance") if params is not None else True
+    show_desired = (params.get_bool("LeadMetricsDesired") if params is not None else True) and not adjacent and self._longitudinal_control
+    show_speed = params.get_bool("LeadMetricsSpeed") if params is not None else True
+    show_time_gap = (params.get_bool("LeadMetricsTimeGap") if params is not None else True) and not adjacent
+
+    text_lines = []
+    if show_distance or show_desired:
+      dist_parts = []
+      if show_distance:
+        dist_parts.append(f"{round(lead_distance * distance_conversion)} {distance_unit}")
+      if show_desired and ui_state.sm.valid.get("starpilotPlan", False):
+        plan = ui_state.sm["starpilotPlan"]
+        desired_follow_distance = float(plan.desiredFollowDistance) if plan and plan.desiredFollowDistance > 0 else 0.0
+        desired_distance = max(0, round(desired_follow_distance * distance_conversion))
+        dist_parts.append(f"(Desired: {desired_distance})" if show_distance else f"Desired: {desired_distance}")
+      if dist_parts:
+        text_lines.append(" ".join(dist_parts))
+
+    if show_speed:
+      if info_mode == 3:
+        rel_text = format_lead_info(lead_data, info_mode, is_metric)
+        text_lines.append(rel_text if rel_text else f"{round(lead_speed * speed_conversion)}{speed_unit}")
+      else:
+        text_lines.append(f"{round(lead_speed * speed_conversion)}{speed_unit}")
+
+    if show_time_gap:
+      v_ego = max(float(ui_state.sm["carState"].vEgo), 0.0) if ui_state.sm.valid.get("carState", False) else 0.0
+      time_gap = lead_distance / max(v_ego, 1.0)
+      text_lines.append(f"{time_gap:.2f} s")
+
+    if not text_lines:
+      return
+
+    font = gui_app.font(FontWeight.SEMI_BOLD)
+    font_size = 32 if adjacent else 40
+    line_height = font_size + 2
+    line_widths = [measure_text_cached(font, line, font_size).x for line in text_lines]
+    max_text_width = max(line_widths)
+    text_height = len(text_lines) * line_height
+    margin = line_height / 4.0
+
+    chevron_center_x = chevron[1][0]
+    chevron_bottom_y = max(chevron[0][1], chevron[2][1])
+    padded_rect = rl.Rectangle(
+      chevron_center_x - max_text_width / 2.0 - margin,
+      chevron_bottom_y + 5.0 - margin,
+      max_text_width + 2.0 * margin,
+      text_height + 2.0 * margin,
+    )
+    placed_rects = getattr(self, "_lead_label_rects", [])
+    padded_rect, displaced = self._place_lead_label_rect(
+      padded_rect, line_height, margin,
+      float(self._rect.x), float(self._rect.width), placed_rects,
+    )
+    text_rect = rl.Rectangle(
+      padded_rect.x + margin,
+      padded_rect.y + margin,
+      padded_rect.width - 2.0 * margin,
+      padded_rect.height - 2.0 * margin,
+    )
+    placed_rects.append(padded_rect)
+
+    if displaced and marker_color is not None:
+      line_color = rl.Color(
+        min(255, int(marker_color.r * 1.6)),
+        min(255, int(marker_color.g * 1.6)),
+        min(255, int(marker_color.b * 1.6)),
+        200,
+      )
+      rl.draw_line_ex(
+        rl.Vector2(chevron_center_x, chevron_bottom_y),
+        rl.Vector2(text_rect.x + text_rect.width / 2.0, text_rect.y),
+        3.0,
+        line_color,
+      )
+
+    for i, (line, line_w) in enumerate(zip(text_lines, line_widths, strict=True)):
+      line_x = text_rect.x + (text_rect.width - line_w) / 2.0
+      line_y = text_rect.y + i * line_height
+      for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+        rl.draw_text_ex(font, line, rl.Vector2(line_x + dx, line_y + dy), font_size, 0, rl.BLACK)
+      rl.draw_text_ex(font, line, rl.Vector2(line_x, line_y), font_size, 0, rl.WHITE)
 
   def _draw_lead_info(self, lead: LeadVehicle, text: str) -> None:
-    # Centered just above the chevron's glow, kept on screen.
+    # Centered just above the chevron's glow/tip, kept on screen.
     font = gui_app.font(FontWeight.SEMI_BOLD)
     size = measure_text_cached(font, text, 48)
-    tip_x, tip_y = lead.glow[1]
+    tip_x, tip_y = lead.glow[1] if lead.glow else lead.chevron[1]
     x = min(max(tip_x - size.x / 2, self._rect.x), self._rect.x + self._rect.width - size.x)
     y = max(tip_y - size.y - 12, self._rect.y)
     for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):

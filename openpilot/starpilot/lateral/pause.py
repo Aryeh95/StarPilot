@@ -6,7 +6,7 @@ import math
 from openpilot.common.constants import CV
 from openpilot.starpilot.saved_source import read_saved
 
-KEYS = ('PauseLateralSpeed', 'PauseLateralOnSignal', 'LateralResumeDelay')
+KEYS = ('PauseLateralSpeed', 'PauseLateralOnSignal', 'LateralResumeDelay', 'PauseLateralOnOverride')
 
 
 @dataclass(frozen=True)
@@ -14,6 +14,7 @@ class PauseSettings:
   speed_mps: float = 0.0
   signal_only: bool = False
   delay_s: float = 0.0
+  override: bool = False
 
 
 def read_settings(params) -> PauseSettings | None:
@@ -26,11 +27,14 @@ def read_settings(params) -> PauseSettings | None:
     signal = values[KEYS[1]][0]
     delay_raw = values[KEYS[2]][0]
     delay = float(b'0' if delay_raw is None else delay_raw)
+    override = values[KEYS[3]][0]
     metric = values['IsMetric'][0]
-    if (signal not in (None, b'0', b'1') or metric not in (None, b'0', b'1') or
+    if (signal not in (None, b'0', b'1') or override not in (None, b'0', b'1') or
+        metric not in (None, b'0', b'1') or
         not math.isfinite(speed) or not 0 <= speed <= 100 or not math.isfinite(delay) or not 0 <= delay <= 5):
       return None
-    return PauseSettings(speed * (CV.KPH_TO_MS if metric == b'1' else CV.MPH_TO_MS), signal == b'1', delay)
+    return PauseSettings(speed * (CV.KPH_TO_MS if metric == b'1' else CV.MPH_TO_MS),
+                         signal == b'1', delay, override == b'1')
   except (ValueError, OverflowError):
     return None
 
@@ -60,7 +64,7 @@ class LateralPause:
 
   def allowed(self, cs, *, now_ns: int, source_ns: int, drive_id: int | None = None) -> bool:
     self.refresh(now_ns)
-    if self.settings.speed_mps == 0:
+    if self.settings.speed_mps == 0 and not self.settings.override:
       self.reset()
       return True
     if now_ns < self._last_ns:
@@ -77,6 +81,12 @@ class LateralPause:
     if (not cs.canValid or cs.canTimeout or not math.isfinite(cs.vEgo) or
         not 0 < source_ns <= now_ns or now_ns - source_ns > 250_000_000):
       return False
+    if self.settings.override and cs.steeringPressed:
+      return False
+    if self.settings.speed_mps == 0:
+      self.reset()
+      self._last_ns = now_ns
+      return True
     signal = bool(cs.leftBlinker or cs.rightBlinker)
     if signal:
       self._minimum = min(self._minimum, cs.vEgo) if self._blinker else cs.vEgo

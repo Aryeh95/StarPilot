@@ -32,6 +32,15 @@ class LeadInfoMode(IntEnum):
 LEAD_INFO_LABELS = ("Off", "Distance", "Speed", "Relative speed")
 
 
+class LeadMarkerStyle(IntEnum):
+  STANDARD = 0
+  COMPACT = 1
+  MINIMAL = 2
+
+
+LEAD_MARKER_STYLE_LABELS = ("Standard", "Compact", "Minimal")
+
+
 def format_lead_info(lead, mode: int, metric: bool | None) -> str:
   """The lead's distance or speed for the text above the lead marker; empty when there is nothing to show."""
   field = {LeadInfoMode.DISTANCE: "dRel", LeadInfoMode.SPEED: "vLead", LeadInfoMode.RELATIVE_SPEED: "vRel"}.get(mode)
@@ -92,6 +101,11 @@ DEFAULTS = {
   "RainbowPath": False,
   "HideLeadMarker": True,
   "LeadInfo": False,
+  "LeadMetricsDistance": True,
+  "LeadMetricsDesired": True,
+  "LeadMetricsSpeed": True,
+  "LeadMetricsTimeGap": True,
+  "AdjacentLeadsUI": True,
   "BlindSpotMetrics": True,
   "SignalMetrics": False,
   "ShowSpeedLimits": True,
@@ -101,6 +115,30 @@ MAX_RAW_BYTES = 16
 # Superseded by the onroad customization document; read only to retire them.
 RETIRED_DISPLAY_KEYS = ("HideSpeed", "HideMaxSpeed", "HideSteeringWheel", "HideDMIcon", "EnableTorqueBarWidget",
                         "StoppedTimer", "RainbowPath")
+
+
+@dataclass(frozen=True)
+class SavedLeadMarkerStyle:
+  raw: bytes | None
+  value: LeadMarkerStyle | None
+  readable: bool
+
+
+def read_lead_marker_style(params: Any) -> SavedLeadMarkerStyle:
+  try:
+    raw, readable = read_saved(params, "LeadMarkerStyle", 8)
+  except (AttributeError, OSError, TypeError, ValueError):
+    return SavedLeadMarkerStyle(None, None, False)
+  if not readable:
+    return SavedLeadMarkerStyle(raw, None, False)
+  if raw is None:
+    return SavedLeadMarkerStyle(None, LeadMarkerStyle.STANDARD, True)
+  try:
+    if raw not in (b"0", b"1", b"2"):
+      raise ValueError("Invalid lead marker style")
+    return SavedLeadMarkerStyle(raw, LeadMarkerStyle(int(raw)), True)
+  except (TypeError, ValueError):
+    return SavedLeadMarkerStyle(raw, None, True)
 
 
 @dataclass(frozen=True)

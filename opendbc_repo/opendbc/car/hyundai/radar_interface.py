@@ -129,14 +129,16 @@ def blended_track_radar(CP) -> bool:
 
 
 def radar_dbc(CP):
-  return HYUNDAI_GV70_RADAR_DBC if blended_track_radar(CP) else DBC[CP.carFingerprint].get(Bus.radar)
+  if blended_track_radar(CP) or CP.carFingerprint == CAR.KIA_EV6:
+    return HYUNDAI_GV70_RADAR_DBC
+  return DBC[CP.carFingerprint].get(Bus.radar)
 
 
 def radar_bus(CP) -> int:
   offset = CanBus(CP).offset if CP.flags & HyundaiFlags.CANFD else 0
-  # Frozen Ioniq 6 camera-SCC wiring exposes the MRR35 object bank on bus 1;
-  # its LKA/HDA-II wiring and the other MRR35 cars expose it on bus 0.
-  if CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 and CP.flags & HyundaiFlags.CANFD_CAMERA_SCC:
+  # Frozen Ioniq 6 and non-HDA2 Kia EV6 camera-SCC wiring expose the track bank on A-CAN (bus 1);
+  # their HDA-II wiring exposes it on bus 0.
+  if CP.carFingerprint in (CAR.HYUNDAI_IONIQ_6, CAR.KIA_EV6) and CP.flags & HyundaiFlags.CANFD_CAMERA_SCC:
     return offset + 1
   return offset
 
@@ -188,6 +190,7 @@ class RadarInterface(RadarInterfaceBase):
     self.mrr35 = self.start_addr == MRR35_RADAR_START_ADDR
     self.gv70 = radar_dbc(CP) == HYUNDAI_GV70_RADAR_DBC
     self.mrr30 = self.start_addr == MRR30_RADAR_START_ADDR and not self.gv70
+    self.ev6_210 = CP.carFingerprint == CAR.KIA_EV6
     self.stinger_2022 = stinger_2022_radar(CP)
     self.last_mrr35_trigger_ns = 0
     if self.stinger_2022:
@@ -297,7 +300,16 @@ class RadarInterface(RadarInterfaceBase):
         fresh = addr in updated_messages and 0 <= trigger_time - source_time <= cycle_ns
         for index in (1, 2):
           track_key = addr * 2 + index - 1
-          if fresh and msg[f"{index}_STATE"] in (3, 4):
+          if self.ev6_210:
+            state = int(msg[f"{index}_STATE"])
+            if state == 0:
+              # compact-dialect radars leave STATE zero and use the compressed lifecycle field
+              state = {0: 0, 1: 1, 2: 3, 3: 4}[int(msg[f"{index}_STATE_ALT"])]
+            # 3 = measured, 4 = coasted/predicted; 1 = stationary, 2 = moving (0 = unknown excluded for fusion)
+            valid = fresh and state in (3, 4) and int(msg[f"{index}_MOTION_STATE"]) in (1, 2)
+          else:
+            valid = fresh and msg[f"{index}_STATE"] in (3, 4)
+          if valid:
             point = self.pts.get(track_key)
             if point is None:
               point = structs.RadarData.RadarPoint()

@@ -276,7 +276,8 @@ class AppearanceSettingsTests(unittest.TestCase):
     self.assertFalse(self.owner.apply(request))
 
   def test_lead_indicator_inverts_exact_saved_choice_and_repairs_invalid_bytes(self):
-    self.assertIn("HideLeadMarker", (row.key for row in self.owner.snapshot(Profile.LARGE).rows))
+    large_keys = [row.key for row in self.owner.snapshot(Profile.LARGE).rows]
+    self.assertLess(large_keys.index("HideLeadMarker"), large_keys.index("LeadInfo"))
     source = Path(self.params.get_param_path("HideLeadMarker"))
     self.assertIsNone(read_visibility(self.params, "HideLeadMarker").raw)
     self.assertFalse(onroad_appearance(self.params).show_lead_indicator)

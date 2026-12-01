@@ -30,7 +30,8 @@ from openpilot.starpilot.system.starport.frame_source import (DEFAULT_PATH as DE
 from openpilot.starpilot.system.starport.projection_control import DEFAULT_CONTROL_SOCKET, NATIVE_FOCUS
 from openpilot.starpilot.system.starport.reachability import _open_projection, _tcp_failure_kind
 from openpilot.starpilot.system.starport.radio_watch import (RADIO_CHANGE_WINDOW as RADIO_CHANGE_WINDOW,
-                                                           RADIO_CHECK_INTERVAL as RADIO_CHECK_INTERVAL, SharedRadioWatch)
+                                                           RADIO_CHECK_INTERVAL as RADIO_CHECK_INTERVAL,
+                                                           SharedRadioWatch as SharedRadioWatch, watch_shared_radio)
 from openpilot.starpilot.system.starport.touch import DEFAULT_TOUCH_SOCKET, TouchEvent
 from openpilot.starpilot.system.starport.view import CAR_FRAME_PATH, ViewSource, renderer_available
 from openpilot.starpilot.system.starport.session import CODEC_H265, AuthenticationRejected, PeerRequestedStop, ProjectionSession, SharedRadioStall
@@ -69,7 +70,8 @@ STREAM_STALL_LOG = 1.0       # a streaming loop pass slower than this is logged
 REPORTED_SETTINGS = ("connection", "usb_mode", "view", "encoder", "fps", "bitrate_kbps", "rate_control", "gpu_nv12",
                      "async_readback", "wifi_interface", "dedicated_wifi_interface", "verify_head_unit", "version_status",
                      "rfcomm_channel", "phone_class", "auto_connect", "allow_hevc", "keyframe_test", "tall_hevc",
-                     "unacked_video", "patient_tcp", "wired_handsfree", "head_unit_experiments", "head_unit_experiment_rules")
+                     "unacked_video", "patient_tcp", "wired_handsfree", "usb_phone", "head_unit_experiments",
+                     "head_unit_experiment_rules")
 
 
 HANDSFREE_UUID = "0000111e-0000-1000-8000-00805f9b34fb"
@@ -365,6 +367,7 @@ class Supervisor:
     status["unacked_video"] = bool(self.config["unacked_video"])
     status["patient_tcp"] = bool(self.config["patient_tcp"])
     status["wired_handsfree"] = bool(self.config["wired_handsfree"])
+    status["usb_phone"] = bool(self.config["usb_phone"])
     status["head_unit_experiments"] = bool(self.config["head_unit_experiments"])
     status["head_unit_experiment_rules"] = list(self.config["head_unit_experiment_rules"])
     status["experimental_fixes"] = head_unit_fixes.experimental_entries()
@@ -440,6 +443,13 @@ class Supervisor:
       self.config["wired_handsfree"] = bool(enabled)
       identity_store.save_config(self.config)
     self.log("wired_handsfree_selected", enabled=bool(enabled))
+
+  def set_usb_phone(self, enabled: bool) -> None:
+    """Wired sessions present as an Android phone (MTP) until the car's accessory handshake; from the next session."""
+    with self._lock:
+      self.config["usb_phone"] = bool(enabled)
+      identity_store.save_config(self.config)
+    self.log("usb_phone_selected", enabled=bool(enabled))
 
   def set_head_unit_experiments(self, enabled: bool) -> None:
     """The master switch for car and dongle fixes; off gives the standard connection to every car from the next session."""
@@ -1622,7 +1632,7 @@ class Supervisor:
                                       adapter=adapter, unofficial=unofficial)
         if outcome:
           self.log("ladder_failed", outcome=outcome, rung=strategy.rung, next=self._ladder.strategy(address, base_modern, unofficial).rung,
-                   version_major=boot.version_major, reason="rejected_reply" if rejected else "timeout", why=reason)
+                   version_major=boot.version_major if boot is not None else 0, reason="rejected_reply" if rejected else "timeout", why=reason)
         elif boot is not None and isinstance(error, BootstrapTimeout) and error.stage == "wifi_start" and boot.only_not_ready():
           self.log("ladder_not_ready", rung=strategy.rung, refusals=len(boot.refusals))
       if source == "cache" and not self._stop.is_set() and drops_cached_channel(self._status["last_stage"], error):
@@ -1685,7 +1695,8 @@ class Supervisor:
         if _stray_link(error):
           raise StrayLinkError(f"Bluetooth link to the car is stuck: {error}") from error  # retrying cannot clear it
         last_error = error
-        self.log("sdp_retry", error=str(error), settle=settle, **({"record_hex": error.raw.hex()[:400]} if getattr(error, "raw", b"") else {}))
+        raw = error.raw if isinstance(error, sdp.SdpError) else b""
+        self.log("sdp_retry", error=str(error), settle=settle, **({"record_hex": raw.hex()[:400]} if raw else {}))
         self._wait(0.35)
     raise RuntimeError(f"Could not find the car's Android Auto service: {last_error}")
 
@@ -1702,7 +1713,7 @@ class Supervisor:
     failed = False
     try:
       direct = mode == "direct"
-      gadget.prepare(direct=direct)
+      gadget.prepare(direct=direct, phone=bool(self.config.get("usb_phone")))
       self._stage("waiting_for_usb")
       if direct:
         self._await_usb_configured(listener, None, gadget.connection_state)
@@ -2072,14 +2083,7 @@ class Supervisor:
                         renderer_log=identity_store.LOG_DIR / "car_ui.log")
     self._set(view=source.label, encoder=getattr(encoder, "backend", "libx264"), target_fps=fps)
     watch = LinkWatch(lease, self.log).start()
-    radio = None
-    if getattr(lease, "dedicated", False) and getattr(lease, "interface", "wlan0") != "wlan0":
-      radio = SharedRadioWatch(self.log, on_down=getattr(lease, "hold_home_wifi", None),
-                               on_stall=getattr(lease, "stop_home_join", None)).start()
-      session.radio_change = radio.recent
-      session.radio_stalled = radio.stalled
-      if not radio._carrier() and getattr(lease, "hold_home_wifi", None) is not None:
-        lease.hold_home_wifi()  # wlan0 is not on a network: it joins one under StarPort's control, not by itself
+    radio = watch_shared_radio(session, lease, self.log)
     try:
       from openpilot.starpilot.system.starport.media_audio import MediaAudio, music_control
       from openpilot.starpilot.system.starport.media_status import MediaStatus
@@ -2108,8 +2112,9 @@ class Supervisor:
       self._record_fix_outcome(session, car_ended)
       if session.audio is not None:
         session.audio.close()
-      if getattr(session, "nav", None) is not None:
-        session.nav.close()
+      nav = getattr(session, "nav", None)
+      if nav is not None:
+        nav.close()
       watch.stop()
       if radio is not None:
         radio.stop()
@@ -2279,8 +2284,9 @@ class Supervisor:
             if keyframe:
               sizes["keyframe"] = len(data)
             last_frame = frame
-            if source.view == "car":
-              source.source.mark_sent(frame.captured_ns)
+            mark_sent = getattr(source.source, "mark_sent", None)
+            if source.view == "car" and mark_sent is not None:
+              mark_sent(frame.captured_ns)
             sent_at = time.monotonic()
             ages.append(sent_at - frame.captured_ns / 1e9)
             sent_times.append(sent_at)

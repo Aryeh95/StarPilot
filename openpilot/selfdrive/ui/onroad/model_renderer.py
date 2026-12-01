@@ -8,6 +8,7 @@ from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.starpilot.ui.appearance_preferences import format_lead_info
+from openpilot.starpilot.ui.path_markers import PathMarkers
 from openpilot.starpilot.ui.rainbow_path import RainbowPath
 from openpilot.starpilot.ui.road_colors import edge_gradient, lane_color, lead_marker_color, path_mode, solid_gradient
 from openpilot.starpilot.ui.onroad_customization import ROAD_COLORS
@@ -107,7 +108,10 @@ class ModelGeometry:
 
 
 
-class ModelRenderer(ModelGeometry, Widget):
+class ModelRenderer(PathMarkers, ModelGeometry, Widget):
+  LINE_PX = (12, 28)
+  LEAD_INFO_FONT = LEAD_INFO_MIN = 66  # a caption, just legible: digits ~51 px, ~16 arcmin at 70 cm on the 6-inch screen
+
   def __init__(self):
     super().__init__()
     self._longitudinal_control = False
@@ -125,6 +129,7 @@ class ModelRenderer(ModelGeometry, Widget):
     self._lead_label_rects: list[rl.Rectangle] = []
     # (show marker, LeadInfoMode, metric) from a screen with its own lead choices; None keeps the stock chevrons.
     self.lead_display: tuple[bool, int, bool | None] | None = None
+    self._init_markers()
     self._path_offset_z = HEIGHT_INIT[0]
 
     # Initialize ModelPoints objects
@@ -222,10 +227,11 @@ class ModelRenderer(ModelGeometry, Widget):
         self._adjacent_lead_vehicles = [LeadVehicle(), LeadVehicle()]
       self._transform_dirty = False
 
+    self._update_markers(sm)
+
     # Draw elements
     self._draw_lane_lines()
     self._draw_path(sm)
-
     self._lead_label_rects = []
     info_mode = lead_display[1] if lead_display is not None else 0
     info_metric = lead_display[2] if lead_display is not None else None
@@ -281,6 +287,8 @@ class ModelRenderer(ModelGeometry, Widget):
     """Update model visualization data based on model message"""
     max_distance = np.clip(path_x_array[-1], MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
     clip = self._clip_region
+    if clip is None:
+      return
     clip_key = (clip.x, clip.y, clip.width, clip.height)
     if update_lane_geometry or clip_key != getattr(self, "_lane_projection_clip", None):
       max_idx = self._get_path_length_idx(self._lane_lines[0].raw_points[:, 0], max_distance)
@@ -387,7 +395,6 @@ class ModelRenderer(ModelGeometry, Widget):
     chevron = [(x + (sz * 1.25), y + sz), (x, y), (x - (sz * 1.25), y + sz)]
 
     return LeadVehicle(glow=glow, chevron=chevron, fill_alpha=int(fill_alpha))
-
   def _draw_lane_lines(self):
     """Draw lane lines and road edges"""
     self._lane_centering_direction = lane_centering_direction(ui_state.sm, ui_state.display_time_ns(), ui_state.started_frame)
@@ -670,22 +677,6 @@ class ModelRenderer(ModelGeometry, Widget):
     indices = np.where(pos_x_array <= path_distance)[0]
     return indices[-1] if indices.size > 0 else 0
 
-  def _map_to_screen(self, in_x, in_y, in_z):
-    """Project a point in car space to screen space"""
-    input_pt = np.array([in_x, in_y, in_z])
-    pt = self._car_space_transform @ input_pt
-
-    if abs(pt[2]) < 1e-6:
-      return None
-
-    x, y = pt[0] / pt[2], pt[1] / pt[2]
-
-    clip = self._clip_region
-    if not (clip.x <= x <= clip.x + clip.width and clip.y <= y <= clip.y + clip.height):
-      return None
-
-    return (x, y)
-
   def _map_lines_to_polygons(self, lines: list[np.ndarray], widths: list[float], z_off: float, max_idx: int,
                              max_distance: float, allow_invert: bool = True) -> list[np.ndarray]:
     if len(lines) != len(widths):
@@ -732,6 +723,8 @@ class ModelRenderer(ModelGeometry, Widget):
     np.divide(proj[:2, 1], proj[2, 1], out=right, where=valid)
 
     clip = self._clip_region
+    if clip is None:
+      return [np.empty((0, 2), dtype=np.float32) for _ in lines]
     visible = (valid &
                (left[0] >= clip.x) & (left[0] <= clip.x + clip.width) &
                (left[1] >= clip.y) & (left[1] <= clip.y + clip.height) &

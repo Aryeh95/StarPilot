@@ -19,7 +19,7 @@ from openpilot.starpilot.galaxy.setting_descriptions import description
 DISPLAY_GROUPS = {
   "DeveloperSidebar": "Big layout",
   "ShowBrakeStatus": "widget", "StockConfidenceBallWidget": "widget",
-  "HideLeadMarker": "Lead car", "LeadInfo": "Lead car",
+  "HideLeadMarker": "Lead car", "LeadInfo": "Lead car", "AdjacentLeadsUI": "Lead car",
   "CameraView": "Camera (Small layout)", "DriverCamera": "Camera (Small layout)",
   "HidePersonalityAlerts": "Alerts and borders", "SignalMetrics": "Alerts and borders", "BlindSpotMetrics": "Alerts and borders",
 }
@@ -69,7 +69,8 @@ class OnroadLayoutOwner:
       "rows": [{"key": row.key, "label": row.label, "group": DISPLAY_GROUPS[row.key], "choices": list(row.choices),
                 # Lead info follows the draft's Lead indicator, not the saved one.
                 "available": row.available or row.key == "LeadInfo" and parked and lead_readable and bool(row.choices),
-                "reason": description(row), "requires": "HideLeadMarker" if row.key == "LeadInfo" else ""} for row in rows],
+                "reason": description(row),
+                "requires": "HideLeadMarker" if row.key in ("LeadInfo", "AdjacentLeadsUI") else ""} for row in rows],
       "values": {row.key: row.value for row in rows},
       "defaults": {row.key: row.default_value for row in rows if row.default_value is not None},
     }

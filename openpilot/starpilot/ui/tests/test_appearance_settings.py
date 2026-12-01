@@ -52,15 +52,11 @@ class AppearanceSettingsTests(unittest.TestCase):
   def test_absent_defaults_are_read_only_and_match_both_views(self):
     self.assertEqual(onroad_appearance(self.params), OnroadAppearance())
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.LARGE).rows),
-                     ("DeveloperSidebar", "HidePersonalityAlerts", "ShowBrakeStatus",
-                      "HideLeadMarker", "LeadMarkerStyle", "LeadInfo",
-                      "LeadMetricsDistance", "LeadMetricsDesired", "LeadMetricsSpeed", "LeadMetricsTimeGap",
-                      "AdjacentLeadsUI", "BlindSpotMetrics", "SignalMetrics", "TurnByTurn:large", "ReduceMotion"))
+                     ("DeveloperSidebar", "HidePersonalityAlerts", "ShowBrakeStatus", "HideLeadMarker", "LeadInfo", "AdjacentLeadsUI",
+                      "BlindSpotMetrics", "SignalMetrics", "TurnByTurn:large", "ReduceMotion"))
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.COMPACT).rows),
                      ("CameraView", "DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus",
-                      "HideLeadMarker", "LeadMarkerStyle", "LeadInfo",
-                      "LeadMetricsDistance", "LeadMetricsDesired", "LeadMetricsSpeed", "LeadMetricsTimeGap",
-                      "AdjacentLeadsUI", "SignalMetrics", "BlindSpotMetrics", "TurnByTurn:compact"))
+                      "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "TurnByTurn:compact"))
     # Widget visibility, the stopped timer and Rainbow Road moved into the onroad layout.
     for profile in Profile:
       self.assertFalse(set(RETIRED_DISPLAY_KEYS) & {row.key for row in self.owner.snapshot(profile).rows})

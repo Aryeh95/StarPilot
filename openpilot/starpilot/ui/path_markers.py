@@ -47,6 +47,7 @@ class PathMarkerInput:
   metric: bool | None = None
   lateral_active: bool = False
   stop_committed: bool = False
+  adjacent: bool = False  # radar-tracked cars in the next lanes, large layout only
 
 
 def path_markers(state) -> PathMarkerInput:
@@ -57,7 +58,8 @@ def path_markers(state) -> PathMarkerInput:
   indicator = bool(appearance.show_lead_indicator and state.lead_indicator_source_fresh)
   return PathMarkerInput(indicator=indicator, info_mode=int(appearance.lead_info_mode), metric=appearance.lead_info_metric,
                          lateral_active=bool(state.lateral_active),
-                         stop_committed=indicator and (stop_active(state) or bool(state.force_stop)))
+                         stop_committed=indicator and (stop_active(state) or bool(state.force_stop)),
+                         adjacent=indicator and bool(getattr(appearance, 'show_adjacent_leads', False)))
 
 
 def valid_lead_numbers(lead) -> bool:

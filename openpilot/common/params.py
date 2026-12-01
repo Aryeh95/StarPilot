@@ -119,11 +119,6 @@ class UnknownKeyName(Exception):
 # runs without needing an on-device SCons rebuild.
 _EXTRA_PERSISTENT_KEY_SPECS: dict[str, tuple[ParamKeyType, bytes]] = {
   "PauseLateralOnOverride": (ParamKeyType.BOOL, b"0"),
-  "LeadMarkerStyle": (ParamKeyType.INT, b"0"),
-  "LeadMetricsDistance": (ParamKeyType.BOOL, b"1"),
-  "LeadMetricsDesired": (ParamKeyType.BOOL, b"1"),
-  "LeadMetricsSpeed": (ParamKeyType.BOOL, b"1"),
-  "LeadMetricsTimeGap": (ParamKeyType.BOOL, b"1"),
   "AdjacentLeadsUI": (ParamKeyType.BOOL, b"1"),
 }
 

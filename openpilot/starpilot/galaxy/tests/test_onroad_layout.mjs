@@ -1178,7 +1178,7 @@ const displayRows = [
   { key: "DeveloperSidebar", label: "Developer Sidebar", group: "Big layout", choices: ["Off", "On"], available: true, reason: "", requires: "" },
   { key: "ShowBrakeStatus", label: "Wheel brake and acceleration colors", group: "widget", choices: ["Off", "On"], available: true, reason: "", requires: "" },
   { key: "HideLeadMarker", label: "Lead Indicator", group: "Lead car", choices: ["Off", "On"], available: true, reason: "", requires: "" },
-  { key: "LeadInfo", label: "Lead Info", group: "Lead car", choices: ["Off", "Distance", "Speed", "Relative speed"], available: true, reason: "", requires: "HideLeadMarker" },
+  { key: "LeadInfo", label: "Lead Info", group: "Lead car", choices: ["Off", "Distance", "Speed", "Relative speed", "Distance and speed"], available: true, reason: "", requires: "HideLeadMarker" },
   { key: "SignalMetrics", label: "C4 amber signal border", group: "Alerts and borders", choices: ["Off", "On"], available: true, reason: "", requires: "" },
 ]
 const withDisplayData = () => ({ ...snapshot(), display: { rows: copy(displayRows),
@@ -1285,7 +1285,21 @@ assert.equal(display.vm.state.inspectorPanel, "lead")
 assert.equal(display.vm.leadRows.length, 2)
 display.vm.setDisplay("HideLeadMarker", "On")
 display.vm.setDisplay("LeadInfo", "Relative speed")
-assert.equal(display.vm.leadPreviewLabel, "+4 mph")
+assert.deepEqual(display.vm.leadPreviewLabel, ["+4 mph"])
+display.vm.setDisplay("LeadInfo", "Distance and speed")
+assert.deepEqual(display.vm.leadPreviewLabel, ["82 ft", "42 mph"])
+// the big layout's sample side cars follow Adjacent Leads and Lead Size (this page used to fail to load here)
+display.vm.state.profile = "large"
+display.vm.state.draft.display.AdjacentLeadsUI = "On"
+display.vm.state.draft.display.LeadMarkerSize = "Minimal"
+assert.deepEqual(display.vm.leadScale, [.5, .62])
+assert.deepEqual(display.vm.adjacentPreview.map(car => car.label), [["118 ft", "47 mph"], ["64 ft", "39 mph"]])
+assert.equal(display.vm.adjacentPreview[0].width, 13)
+display.vm.state.draft.display.AdjacentLeadsUI = "Off"
+assert.deepEqual(display.vm.adjacentPreview, [])
+delete display.vm.state.draft.display.AdjacentLeadsUI
+delete display.vm.state.draft.display.LeadMarkerSize
+display.vm.setDisplay("LeadInfo", "Relative speed")
 display.vm.roadColor("leadMarker", "#22CCFFFF")
 assert.equal(display.vm.leadColor, "#22CCFFFF")
 assert.equal(validDocument(display.vm.state.draft, display.vm.state.data.metadata), true)

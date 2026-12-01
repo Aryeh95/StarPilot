@@ -1,8 +1,8 @@
 """Radar-tracked cars in the next lanes, drawn on the large layout like StarPilot's lead line (path_markers).
 
-Each is a narrower, dimmer strip on the road at the car, with the lead readout in smaller text. A strip that would
-touch the lead line is left out, and a label goes below its strip, else above it, else not at all, so nothing drawn
-here overlaps the lead line, its readout, the stop line or the other side's car.
+Each is a narrower, dimmer strip on the road at the car, with the lead readout in smaller text; all of it follows the
+Lead Size. A strip that would touch the lead line is left out, and a label goes below its strip, else above it, else
+not at all, so nothing drawn here overlaps the lead line, its readout, the stop line or the other side's car.
 """
 import math
 from types import SimpleNamespace
@@ -10,19 +10,20 @@ from types import SimpleNamespace
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from openpilot.starpilot.ui.appearance_preferences import format_lead_info
-from openpilot.starpilot.ui.path_markers import LEAD_OPACITY, MAX_DRAW_DISTANCE, TEXT_MIN, LeadMarker, bounds
+from openpilot.starpilot.ui.path_markers import LEAD_OPACITY, MAX_DRAW_DISTANCE, LeadMarker, bounds
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.road_colors import lead_marker_color
 from openpilot.selfdrive.ui.ui_state import UIStatus
-from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, gui_app
+from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.shader_polygon import draw_polygon
-from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 SERVICE = 'starpilotRadarState'
-HALF_WIDTH = 0.7  # m; the lead line's is 0.9, so side by side the three keep a gap
-WIDTH_CAP = 0.18  # a side line is never wider than this share of the screen (the lead line's cap is 0.3)
+# Shares of the lead line's size, at every Lead Size: at Standard a side line is 0.7 m half-width against the lead
+# line's 0.9 m, capped at 18% of the screen against 30%, so side by side the three keep a gap.
+WIDTH_SHARE = 0.78
+CAP_SHARE = 0.6
+TEXT_SHARE = 0.75
 OPACITY = 0.6  # of the lead line's calm opacity
-FONT_SCALE_SIDE = 0.75  # of the lead line's text size
 MAX_AGE_S = 0.5  # older adjacent data is not drawn (radard stops sending it when the feature is off)
 CLEAR = 4  # px kept between a side line or label and anything else drawn
 
@@ -45,7 +46,7 @@ class SideCar:
 
 
 class AdjacentMarkers:
-  """Mixed into the large model renderer after PathMarkers, whose road strip, lead line and text sizes it shares."""
+  """Mixed into the large model renderer before PathMarkers, whose road strip, sizes and readout layout it shares."""
 
   def _init_adjacent(self):
     self._sides = (SideCar(), SideCar())
@@ -65,6 +66,8 @@ class AdjacentMarkers:
     path = self._path.raw_points
     v_ego = float(sm['carState'].vEgo) if sm.valid['carState'] else None
     calm = LEAD_OPACITY[self._visual_status() == UIStatus.DISENGAGED][0] * OPACITY
+    lead_half_width, lead_cap, _ = self._lead_size()
+    half_width, cap = lead_half_width * WIDTH_SHARE, lead_cap * CAP_SHARE
     for side, candidate in zip(self._sides, candidates or (None, None), strict=True):
       shown = False
       if candidate is not None and candidate.present and len(path) > 1:
@@ -74,13 +77,16 @@ class AdjacentMarkers:
                                  vRel=speed - v_ego if v_ego is not None and math.isfinite(v_ego) else None)
           side.lead.follow(d + RADAR_TO_CAMERA, info)
           # radar lateral is to the left; the path's y is to the right
-          y = side.y_filter.update(-lateral) if side.y_filter.initialized else self._init_y(side, -lateral)
-          strip = self._road_strip(side.lead.d_filter.x, y - HALF_WIDTH, y + HALF_WIDTH, cap=False, hold=True)
+          if not side.y_filter.initialized:
+            side.y_filter.x, side.y_filter.initialized = -lateral, True
+          y = side.y_filter.update(-lateral)
+          strip = self._road_strip(side.lead.d_filter.x, y - half_width, y + half_width, cap=cap, hold=True)
           if strip is not None:
-            width = float(strip[:, 0].max() - strip[:, 0].min())
-            if width > WIDTH_CAP * self._rect.width:
-              mid = float(strip[:, 0].mean())
-              strip[:, 0] = mid + (strip[:, 0] - mid) * (WIDTH_CAP * self._rect.width / width)
+            # off to the side the strip's depth runs mostly sideways toward the vanishing point, which would leave it a
+            # few px tall; give it the lead line's minimum height on screen
+            far, near, min_px = strip[[1, 2], 1].mean(), strip[[0, 3], 1].mean(), self.LINE_PX[0] * self._lead_size()[2]
+            if near - far < min_px:
+              strip[[0, 3], 1] = strip[[1, 2], 1] + min_px
             box = bounds(strip)
             lead_box = self._lead.box
             if lead_box is None or not rl.check_collision_recs(_grow(box, CLEAR), lead_box):
@@ -94,49 +100,18 @@ class AdjacentMarkers:
       far = left if left.lead.d_filter.x > right.lead.d_filter.x else right
       far.strip = far.box = None
 
-  @staticmethod
-  def _init_y(side: SideCar, y: float) -> float:
-    side.y_filter.x, side.y_filter.initialized = y, True
-    return y
-
-  def _label_layout(self, line: rl.Rectangle, text: str, cap: float, alpha: float):
-    """Size and lines for a readout as PathMarkers._draw_lead_info lays it out; None when it would be faded out."""
-    font = gui_app.font(FontWeight.SEMI_BOLD)
-    number, _, unit = text.partition(" ")
-    widest = max(measure_text_cached(font, number, round(cap)).x, measure_text_cached(font, unit, round(cap * self.UNIT_SCALE)).x)
-    size = max(cap * min(1.0, line.width / widest), self.LEAD_INFO_MIN) if widest > 0 else 0.0
-    alpha *= min(max((size - TEXT_MIN + 2) / 2, 0.0), 1.0)
-    if alpha <= 0:
-      return None
-    lines = [(number, size, measure_text_cached(font, number, round(size)).x)]
-    if unit:
-      unit_size = size * self.UNIT_SCALE
-      lines.append((unit, unit_size, measure_text_cached(font, unit, round(unit_size)).x))
-    width, height = max(w for _, _, w in lines), sum(s for _, s, _ in lines) * FONT_SCALE
-    return lines, width, height, alpha
-
-  def _label_rect(self, line: rl.Rectangle, width: float, height: float, above: bool) -> rl.Rectangle:
-    gap, rect = self.LINE_PX[1], self._rect
-    center = min(max(line.x + line.width / 2, rect.x + gap + width / 2), rect.x + rect.width - gap - width / 2)
-    y = line.y - gap - height if above else line.y + line.height + gap
-    return rl.Rectangle(center - width / 2, y, width, height)
-
   def _lead_label_box(self) -> rl.Rectangle | None:
     """Where _draw_markers put the lead line's readout, to keep the side labels off it."""
-    lead, stop = self._lead, self._stop_point
+    lead = self._lead
     if lead.box is None or lead.info is None:
       return None
     markers = self._marker_input()
     text = format_lead_info(lead.info, markers.info_mode, markers.metric)
-    layout = self._label_layout(lead.box, text, self.LEAD_INFO_FONT, 1.0) if text else None
-    if layout is None:
+    if not text:
       return None
-    _, width, height, _ = layout
-    rect, gap = self._rect, self.LINE_PX[1]
-    below = self._label_rect(lead.box, width, height, False)
-    if below.y + height > rect.y + rect.height - gap or (stop.box is not None and rl.check_collision_recs(below, stop.box)):
-      return self._label_rect(lead.box, width, height, True)
-    return below
+    scale = self._lead_size()[2]
+    _, width, height, _ = self._lead_info_layout(lead.box, text, self.LEAD_INFO_FONT * scale, self.LEAD_INFO_MIN * scale)
+    return self._lead_info_place(lead.box, width, height, self._stop_point.box)
 
   def _draw_adjacent(self):
     if not self._paint:
@@ -144,35 +119,25 @@ class AdjacentMarkers:
     taken = [r for r in (self._lead.box, self._stop_point.box, self._lead_label_box()) if r is not None]
     markers = self._marker_input()
     drawn = [side for side in self._sides if side.strip is not None and side.box is not None and side.lead.fade_filter.x >= 0.01]
-    for side in drawn:
-      taken.append(side.box)
+    taken += [side.box for side in drawn]
     rect, gap = self._rect, self.LINE_PX[1]
+    scale = self._lead_size()[2] * TEXT_SHARE
     for side in drawn:
       alpha = side.lead.fade_filter.x
       color = lead_marker_color(self.road_style, alpha)
       draw_polygon(self._rect, side.strip, color if color is not None else rl.Color(255, 255, 255, int(255 * alpha)))
       text = format_lead_info(side.lead.info, markers.info_mode, markers.metric) if side.lead.info is not None else ""
-      layout = self._label_layout(side.box, text, self.LEAD_INFO_FONT * FONT_SCALE_SIDE, min(1.0, alpha / LEAD_OPACITY[True][0])) \
-        if text else None
-      if layout is None:
+      if not text:
         continue
-      lines, width, height, text_alpha = layout
+      lines, width, height, fade = self._lead_info_layout(side.box, text, self.LEAD_INFO_FONT * scale, self.LEAD_INFO_MIN * scale)
+      text_alpha = min(1.0, alpha / LEAD_OPACITY[True][0]) * fade
+      if text_alpha <= 0:
+        continue
       others = [r for r in taken if r is not side.box]
       for above in (False, True):
-        label = self._label_rect(side.box, width, height, above)
+        label = self._lead_info_rect(side.box, width, height, above)
         on_screen = rect.y + gap <= label.y and label.y + height <= rect.y + rect.height - gap
         if on_screen and not any(rl.check_collision_recs(_grow(label, CLEAR), r) for r in others):
-          self._draw_label(lines, label, text_alpha)
+          self._draw_info_lines(lines, label, text_alpha)
           taken.append(label)
           break
-
-  @staticmethod
-  def _draw_label(lines, label: rl.Rectangle, alpha: float):
-    font = gui_app.font(FontWeight.SEMI_BOLD)
-    a, center, y = int(255 * alpha), label.x + label.width / 2, label.y
-    for text, size, text_width in lines:
-      x, o = center - text_width / 2, max(1, round(size / 30))
-      for dx, dy in ((-o, -o), (0, -o), (o, -o), (-o, 0), (o, 0), (-o, o), (0, o), (o, o)):
-        rl.draw_text_ex(font, text, rl.Vector2(x + dx, y + dy), size, 0, rl.Color(0, 0, 0, a))
-      rl.draw_text_ex(font, text, rl.Vector2(x, y), size, 0, rl.Color(255, 255, 255, a))
-      y += size * FONT_SCALE

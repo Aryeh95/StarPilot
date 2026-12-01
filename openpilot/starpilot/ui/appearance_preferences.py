@@ -27,13 +27,27 @@ class LeadInfoMode(IntEnum):
   DISTANCE = 1
   SPEED = 2
   RELATIVE_SPEED = 3
+  DISTANCE_SPEED = 4
 
 
-LEAD_INFO_LABELS = ("Off", "Distance", "Speed", "Relative speed")
+LEAD_INFO_LABELS = ("Off", "Distance", "Speed", "Relative speed", "Distance and speed")
+
+
+class LeadMarkerSize(IntEnum):
+  STANDARD = 0
+  COMPACT = 1
+  MINIMAL = 2
+
+
+LEAD_SIZE_LABELS = ("Standard", "Compact", "Minimal")
 
 
 def format_lead_info(lead, mode: int, metric: bool | None) -> str:
-  """The lead's distance or speed for the text below the lead line; empty when there is nothing to show."""
+  """The lead's distance or speed for the text below the lead line; empty when there is nothing to show.
+  Distance and speed gives both, one per line."""
+  if mode == LeadInfoMode.DISTANCE_SPEED:
+    parts = [format_lead_info(lead, m, metric) for m in (LeadInfoMode.DISTANCE, LeadInfoMode.SPEED)]
+    return "\n".join(parts) if all(parts) else ""
   field = {LeadInfoMode.DISTANCE: "dRel", LeadInfoMode.SPEED: "vLead", LeadInfoMode.RELATIVE_SPEED: "vRel"}.get(mode)
   if lead is None or not lead.present or field is None or metric is None:
     return ""
@@ -57,6 +71,27 @@ class SavedCameraView:
   raw: bytes | None
   value: CameraViewChoice | None
   readable: bool
+
+
+@dataclass(frozen=True)
+class SavedLeadSize:
+  raw: bytes | None
+  value: LeadMarkerSize | None
+  readable: bool
+
+
+def read_lead_size(params: Any) -> SavedLeadSize:
+  try:
+    raw, readable = read_saved(params, "LeadMarkerSize", 8)
+  except (AttributeError, OSError, TypeError, ValueError):
+    return SavedLeadSize(None, None, False)
+  if not readable:
+    return SavedLeadSize(raw, None, False)
+  if raw is None:
+    return SavedLeadSize(None, LeadMarkerSize.STANDARD, True)
+  if raw not in (b"0", b"1", b"2"):
+    return SavedLeadSize(raw, None, True)
+  return SavedLeadSize(raw, LeadMarkerSize(int(raw)), True)
 
 
 def read_camera_view(params: Any) -> SavedCameraView:
@@ -127,7 +162,7 @@ def read_lead_info(params: Any) -> SavedLeadInfo:
     raw, readable = None, False
   if not flag.readable or not readable:
     return SavedLeadInfo(flag, raw, None, False)
-  if flag.value is None or raw not in (None, b"0", b"1", b"2", b"3"):
+  if flag.value is None or raw not in (None, b"0", b"1", b"2", b"3", b"4"):
     return SavedLeadInfo(flag, raw, None, True)
   if not flag.value:
     mode = LeadInfoMode.OFF
@@ -173,6 +208,7 @@ class OnroadAppearance:
   lead_info_mode: LeadInfoMode = LeadInfoMode.OFF
   lead_info_metric: bool | None = False
   show_adjacent_leads: bool = True
+  lead_marker_size: LeadMarkerSize = LeadMarkerSize.STANDARD
   camera_view: CameraViewChoice = CameraViewChoice.STANDARD
   driver_camera_on_reverse: bool = False
   hide_personality_alerts: bool = False
@@ -200,6 +236,7 @@ def onroad_appearance(params: Any) -> OnroadAppearance:
     show_stock_confidence_ball=values["StockConfidenceBallWidget"] is True,
     show_lead_indicator=values["HideLeadMarker"] is False,
     show_adjacent_leads=values["AdjacentLeadsUI"] is not False,
+    lead_marker_size=read_lead_size(params).value or LeadMarkerSize.STANDARD,
     lead_info_mode=saved_lead_info.mode if values["HideLeadMarker"] is False and saved_lead_info.mode is not None else LeadInfoMode.OFF,
     lead_info_metric=metric,
     camera_view=camera_view if camera_view is not None else CameraViewChoice.STANDARD,

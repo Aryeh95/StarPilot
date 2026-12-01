@@ -149,6 +149,7 @@ DESCRIPTIONS = {
   'ShowBrakeStatus': 'Colors the steering wheel to show braking and acceleration.',
   'HideLeadMarker': 'Shows lines on the driving path for the lead vehicle and for planned stops.',
   'LeadInfo': 'Shows the lead vehicle distance or speed below its line.',
+  'LeadMarkerSize': 'Sets the size of the lead and adjacent lines and their readouts: Standard, Compact or Minimal.',
   'AdjacentLeadsUI': 'Shows radar-tracked cars in the next lanes as smaller lines with the same readout (big layout).',
   'SignalMetrics': 'Shows an amber border for turn signals on comma 4.',
   'BlindSpotMetrics': 'Shows a red border for blind-spot warnings on comma 4.',

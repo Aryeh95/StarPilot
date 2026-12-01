@@ -8,8 +8,9 @@ import math
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.onroad_customization import MAX_BYTES, PARAM_KEY, decode_document, default_document
-from openpilot.starpilot.ui.appearance_preferences import (CAMERA_LABELS, DEFAULTS, LEAD_INFO_LABELS, MAX_RAW_BYTES,
-                                                          RETIRED_DISPLAY_KEYS, read_camera_view, read_lead_info, read_visibility)
+from openpilot.starpilot.ui.appearance_preferences import (CAMERA_LABELS, DEFAULTS, LEAD_INFO_LABELS, LEAD_SIZE_LABELS, MAX_RAW_BYTES,
+                                                          RETIRED_DISPLAY_KEYS, read_camera_view, read_lead_info, read_lead_size,
+                                                          read_visibility)
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest, FeatureSettingsState, SettingLevel
 from openpilot.starpilot.ui.presentation import Profile
 
@@ -23,6 +24,7 @@ LABELS = {
   "StockConfidenceBallWidget": "Use StarPilot Widgets",
   "HideLeadMarker": "Lead Indicator",
   "LeadInfo": "Lead Info",
+  "LeadMarkerSize": "Lead Size",
   "AdjacentLeadsUI": "Adjacent Leads",
   "SignalMetrics": "C4 amber signal border",
   "BlindSpotMetrics": "C4 red blind-spot border",
@@ -37,13 +39,16 @@ class AppearanceOwner:
   def snapshot(self, profile: Profile, *, include_large: bool = False) -> FeatureSettingsState:
     parked = self.parked()
     compact_only = ("StockConfidenceBallWidget", "DriverCamera")
-    keys = tuple(key for key in DEFAULTS if key not in compact_only and key in LABELS) if profile == Profile.LARGE else \
+    large = tuple(key for key in DEFAULTS if key not in compact_only and key in LABELS)
+    # Lead Size is a choice, not a DEFAULTS switch; it follows Lead Info
+    large = (*large[:large.index("LeadInfo") + 1], "LeadMarkerSize", *large[large.index("LeadInfo") + 1:])
+    keys = large if profile == Profile.LARGE else \
       ("DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus",
        "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics")
     if profile == Profile.COMPACT and include_large:
       # Adjacent leads are drawn by the large layout only; Galaxy edits both layouts from this view.
       lead_at = keys.index("LeadInfo") + 1
-      keys = ("DeveloperSidebar", *keys[:lead_at], "AdjacentLeadsUI", *keys[lead_at:])
+      keys = ("DeveloperSidebar", *keys[:lead_at], "LeadMarkerSize", "AdjacentLeadsUI", *keys[lead_at:])
     rows = []
     if profile == Profile.COMPACT:
       saved_camera = read_camera_view(self.params)
@@ -63,6 +68,19 @@ class AppearanceOwner:
                                available=parked and readable, dependencies=(("PedalsOnUI", pedals.raw),),
                                reason="" if valid else "Saved choice cannot be read" if not readable else "Choose Off to repair",
                                repair_value="Off" if readable and not valid else ""))
+        continue
+      if key == "LeadMarkerSize":
+        size = read_lead_size(self.params)
+        marker = read_visibility(self.params, "HideLeadMarker")
+        valid = size.value is not None and size.readable
+        marker_on = marker.readable and marker.value is False
+        rows.append(FeatureRow(key, LABELS[key], LEAD_SIZE_LABELS[size.value] if valid else "Invalid saved choice",
+                               source=size.raw, choices=LEAD_SIZE_LABELS if valid else (),
+                               available=parked and size.readable and marker_on,
+                               reason="Turn on Lead Indicator first" if not marker_on else
+                                      "Saved choice cannot be read" if not size.readable else
+                                      "Choose Standard to repair" if not valid else "",
+                               repair_value="Standard" if size.readable and not valid else ""))
         continue
       if key == "LeadInfo":
         saved = read_lead_info(self.params)
@@ -89,7 +107,7 @@ class AppearanceOwner:
                              available=parked and saved.readable, reason=reason, repair_value=repair))
     defaults = {key: ('On' if (not value if key in ('HideLeadMarker', 'StockConfidenceBallWidget') else value) else 'Off')
                 for key, value in DEFAULTS.items()}
-    defaults.update(CameraView='Standard', LeadInfo='Off')
+    defaults.update(CameraView='Standard', LeadInfo='Off', LeadMarkerSize='Standard')
     rows = tuple(replace(row, default_value=defaults[row.key]) if row.key in defaults else row for row in rows)
     raw, document = self._motion_source()
     # Galaxy edits this same switch in its per-screen widget editor.
@@ -164,7 +182,10 @@ class AppearanceOwner:
       return self._save_wheel_feedback(request)
     if request.key == "LeadInfo":
       return self._save_lead_info(request)
-    if request.key == "CameraView" and request.value in CAMERA_LABELS:
+    if request.key == "LeadMarkerSize" and request.value in LEAD_SIZE_LABELS:
+      raw = str(LEAD_SIZE_LABELS.index(request.value)).encode()
+      max_bytes = 8
+    elif request.key == "CameraView" and request.value in CAMERA_LABELS:
       raw = str(CAMERA_LABELS.index(request.value)).encode()
       max_bytes = 8
     elif request.key in DEFAULTS and request.key not in RETIRED_DISPLAY_KEYS and request.value in ("Off", "On"):

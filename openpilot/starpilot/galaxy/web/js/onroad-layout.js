@@ -793,24 +793,29 @@ export const OnroadLayoutPage = {
       { offset: 1, color: '#0df87a', alpha: 102 / 255 }]
     },
     limits() { return this.selectedWidget ? placementLimits(this.limitProfile, this.state.selected, this.layout) : null },
-    leadRows() { return ["HideLeadMarker", "LeadInfo", "AdjacentLeadsUI"].map(key => this.displayRow(key)).filter(Boolean) },
+    leadRows() { return ["HideLeadMarker", "LeadInfo", "LeadMarkerSize", "AdjacentLeadsUI"].map(key => this.displayRow(key)).filter(Boolean) },
     leadColor() { return this.roadStyle.leadMarker || "#FFFFFFFF" },
+    // Lead Size as the car draws it: (line width, text) scale against Standard
+    leadScale() { return { Compact: [.72, .8], Minimal: [.5, .62] }[this.displayValue("LeadMarkerSize")] || [1, 1] },
     leadPreviewLabel() {
       return this.displayValue("HideLeadMarker") === "On" ?
-        ({ Distance: "82 ft", Speed: "42 mph", "Relative speed": "+4 mph" }[this.displayValue("LeadInfo")] || "") : ""
+        ({ Distance: ["82 ft"], Speed: ["42 mph"], "Relative speed": ["+4 mph"], "Distance and speed": ["82 ft", "42 mph"] }[
+          this.displayValue("LeadInfo")] || []) : []
     },
     // Sample cars in the next lanes, as the large layout draws them: narrower, dimmer lines with smaller text.
     adjacentPreview() {
       if (this.state.profile !== "large" || this.displayValue("HideLeadMarker") !== "On" ||
           this.displayValue("AdjacentLeadsUI") !== "On") return []
-      const label = { Distance: ["118 ft", "64 ft"], Speed: ["47 mph", "39 mph"],
-        "Relative speed": ["+9 mph", "+1 mph"] }[this.displayValue("LeadInfo")] || ["", ""]
-      return [{ x: -62, y: -6, width: 26, label: label[0] }, { x: 62, y: 10, width: 34, label: label[1] }]
+      const label = { Distance: [["118 ft"], ["64 ft"]], Speed: [["47 mph"], ["39 mph"]],
+        "Relative speed": [["+9 mph"], ["+1 mph"]], "Distance and speed": [["118 ft", "47 mph"], ["64 ft", "39 mph"]] }[
+        this.displayValue("LeadInfo")] || [[], []]
+      const [width] = this.leadScale()
+      return [{ x: -62, y: -6, width: 26 * width, label: label[0] }, { x: 62, y: 10, width: 34 * width, label: label[1] }]
     },
     displayGroups() {
       const groups = []
       for (const row of this.state.data?.display || []) {
-        if (row.group === "widget" || ["HideLeadMarker", "LeadInfo", "AdjacentLeadsUI"].includes(row.key)) continue
+        if (row.group === "widget" || ["HideLeadMarker", "LeadInfo", "LeadMarkerSize", "AdjacentLeadsUI"].includes(row.key)) continue
         const group = groups.find(item => item.name === row.group) || groups[groups.push({ name: row.group, rows: [] }) - 1]
         group.rows.push(row)
       }

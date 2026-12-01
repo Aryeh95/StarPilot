@@ -164,7 +164,8 @@ def get_radar_can_parser(CP):
   # the four consumed track fields, retaining parser integrity fields automatically.
   selected = ({name: ('STATE', 'LONG_DIST', 'LAT_DIST', 'REL_SPEED') for name, _ in messages} if mrr35 else None)
   if mrr30 or gv70:
-    track_fields = tuple(f'{slot}_{field}' for slot in (1, 2) for field in ('STATE', 'LONG_DIST', 'LAT_DIST', 'REL_SPEED'))
+    fields = ('STATE', 'STATE_ALT', 'MOTION_STATE', 'LONG_DIST', 'LAT_DIST', 'REL_SPEED') if CP.carFingerprint == CAR.KIA_EV6 else ('STATE', 'LONG_DIST', 'LAT_DIST', 'REL_SPEED')
+    track_fields = tuple(f'{slot}_{field}' for slot in (1, 2) for field in fields)
     selected = {name: track_fields for name, _ in messages}
   elif radar_dbc(CP) == "hyundai_kia_mando_front_radar_generated":
     selected = {name: ('STATE', 'AZIMUTH', 'LONG_DIST', 'REL_SPEED') for name, _ in messages}

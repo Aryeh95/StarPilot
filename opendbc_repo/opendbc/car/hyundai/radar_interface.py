@@ -164,7 +164,9 @@ def get_radar_can_parser(CP):
   # the four consumed track fields, retaining parser integrity fields automatically.
   selected = ({name: ('STATE', 'LONG_DIST', 'LAT_DIST', 'REL_SPEED') for name, _ in messages} if mrr35 else None)
   if mrr30 or gv70:
-    fields = ('STATE', 'STATE_ALT', 'MOTION_STATE', 'LONG_DIST', 'LAT_DIST', 'REL_SPEED') if CP.carFingerprint == CAR.KIA_EV6 else ('STATE', 'LONG_DIST', 'LAT_DIST', 'REL_SPEED')
+    fields = ('STATE', 'LONG_DIST', 'LAT_DIST', 'REL_SPEED')
+    if CP.carFingerprint == CAR.KIA_EV6:
+      fields = ('STATE', 'STATE_ALT', 'MOTION_STATE', *fields[1:])
     track_fields = tuple(f'{slot}_{field}' for slot in (1, 2) for field in fields)
     selected = {name: track_fields for name, _ in messages}
   elif radar_dbc(CP) == "hyundai_kia_mando_front_radar_generated":
@@ -311,8 +313,9 @@ class RadarInterface(RadarInterfaceBase):
             if state == 0:
               # compact-dialect radars leave STATE zero and use the compressed lifecycle field
               state = {0: 0, 1: 1, 2: 3, 3: 4}[int(msg[f"{index}_STATE_ALT"])]
-            # 3 = measured, 4 = coasted/predicted; 1 = stationary, 2 = moving (0 = unknown excluded for fusion)
-            valid = fresh and state in (3, 4) and int(msg[f"{index}_MOTION_STATE"]) in (1, 2)
+            # 3 = measured, 4 = coasted/predicted. Motion 1 stationary, 2 moving, 3 stopped (was moving: a car
+            # waiting ahead) are kept; 0 unknown and 4 oncoming are not
+            valid = fresh and state in (3, 4) and int(msg[f"{index}_MOTION_STATE"]) in (1, 2, 3)
           else:
             valid = fresh and msg[f"{index}_STATE"] in (3, 4)
           if valid:

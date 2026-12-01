@@ -24,6 +24,7 @@ def _make_wm(mocker: Mocker, connections=None):
   wm._callback_queue = []
   wm._need_auth = []
   wm._activated = []
+  wm._disconnected = []
   wm._update_networks = mocker.MagicMock()
   wm._update_active_connection_info = mocker.MagicMock()
   wm._get_active_wifi_connection = mocker.MagicMock(return_value=(None, None))
@@ -196,29 +197,32 @@ class TestNeedAuth(OpenpilotTestCase):
     wm.process_callbacks()
     cb.assert_called_once_with("SecNet")
 
-  def test_failed_no_secrets_fires_callback(self, mocker):
-    """FAILED+NO_SECRETS = wrong password (weak/gone network).
+  def test_failed_no_secrets_is_not_wrong_password(self, mocker):
+    """FAILED+NO_SECRETS without a handshake rejection = connection failure, not wrong password.
 
-    Confirmed on device: also fires when a hotspot turns off during connection.
-    NM can't complete the WPA handshake (AP vanished) and reports NO_SECRETS
-    rather than SSID_NOT_FOUND. The need_auth callback fires, so the UI shows
-    "wrong password" — a false positive, but same signal path.
+    Confirmed on device: fires when association or the 4-way handshake times out
+    (e.g. hotspot vanishes, weak AP, or AP never sends EAPOL 1/4). No key was
+    rejected, so the UI must not show "wrong password"; it gets `disconnected` instead.
 
     Real device sequence (new connection, hotspot turned off immediately):
       PREPARE → CONFIG → NEED_AUTH(CONFIG, NONE) → PREPARE(NEED_AUTH) → CONFIG
       → NEED_AUTH(CONFIG, NONE) → FAILED(NEED_AUTH, NO_SECRETS) → DISCONNECTED(FAILED, NONE)
     """
     wm = _make_wm(mocker)
-    cb = mocker.MagicMock()
-    wm.add_callbacks(need_auth=cb)
+    need_auth = mocker.MagicMock()
+    disconnected = mocker.MagicMock()
+    wm.add_callbacks(need_auth=need_auth, disconnected=disconnected)
     wm._set_connecting("WeakNet")
 
-    fire(wm, NMDeviceState.FAILED, reason=NMDeviceStateReason.NO_SECRETS)
+    fire(wm, NMDeviceState.NEED_AUTH, prev_state=NMDeviceState.CONFIG)
+    fire(wm, NMDeviceState.FAILED, prev_state=NMDeviceState.NEED_AUTH, reason=NMDeviceStateReason.NO_SECRETS)
 
+    assert wm._wifi_state.ssid is None
     assert wm._wifi_state.status == ConnectStatus.DISCONNECTED
     assert len(wm._callback_queue) == 1
     wm.process_callbacks()
-    cb.assert_called_once_with("WeakNet")
+    need_auth.assert_not_called()
+    disconnected.assert_called_once_with()
 
   def test_need_auth_then_failed_no_double_fire(self, mocker):
     """Real device sends NEED_AUTH(SUPPLICANT_DISCONNECT) then FAILED(NO_SECRETS) back-to-back.
@@ -733,7 +737,7 @@ class TestFullSequences(OpenpilotTestCase):
 
     Confirmed on device: started new connection to Shane's iPhone, immediately
     turned off the hotspot. NM can't complete WPA handshake and reports
-    FAILED(NO_SECRETS) — same signal as wrong password (false positive).
+    FAILED(NO_SECRETS) — a connection failure, not a rejected password.
 
     Real device sequence:
       PREPARE → CONFIG → NEED_AUTH(CONFIG, NONE) → PREPARE(NEED_AUTH) → CONFIG
@@ -745,7 +749,8 @@ class TestFullSequences(OpenpilotTestCase):
     """
     wm = _make_wm(mocker, connections={"Hotspot": "/path/hs"})
     cb = mocker.MagicMock()
-    wm.add_callbacks(need_auth=cb)
+    disconnected = mocker.MagicMock()
+    wm.add_callbacks(need_auth=cb, disconnected=disconnected)
 
     wm._set_connecting("Hotspot")
     fire(wm, NMDeviceState.PREPARE)
@@ -759,7 +764,7 @@ class TestFullSequences(OpenpilotTestCase):
     fire(wm, NMDeviceState.NEED_AUTH)
     assert wm._wifi_state.status == ConnectStatus.CONNECTING
 
-    # NM gives up — reports NO_SECRETS (same as wrong password)
+    # NM gives up — reports NO_SECRETS (connection failure, not a rejected key)
     fire(wm, NMDeviceState.FAILED, prev_state=NMDeviceState.NEED_AUTH,
          reason=NMDeviceStateReason.NO_SECRETS)
     assert wm._wifi_state.status == ConnectStatus.DISCONNECTED
@@ -770,7 +775,8 @@ class TestFullSequences(OpenpilotTestCase):
     assert wm._wifi_state.status == ConnectStatus.DISCONNECTED
 
     wm.process_callbacks()
-    cb.assert_called_once_with("Hotspot")
+    cb.assert_not_called()
+    disconnected.assert_called_once_with()
 
   @unittest.expectedFailure  # "TODO: FAILED(SSID_NOT_FOUND) should emit error for UI"
   def test_ssid_not_found(self, mocker):
@@ -905,3 +911,29 @@ class TestWorkerErrorRecovery(OpenpilotTestCase):
     mock_init.assert_called_once()
     assert wm._wifi_state.ssid == "A"
     assert wm._wifi_state.status == ConnectStatus.CONNECTED
+
+  def test_connect_to_network_disables_powersave(self, mocker):
+    """New infrastructure connections set 802-11-wireless.powersave=2 (disabled)."""
+    wm = _make_wm(mocker)
+    wm._wifi_device = "/dev/wifi0"
+    wm._nm = mocker.MagicMock()
+    wm._router_main = mocker.MagicMock()
+    wm._forgotten = []
+
+    ok_reply = mocker.MagicMock()
+    ok_reply.header.message_type = MessageType.method_return
+    wm._router_main.send_and_get_reply.return_value = ok_reply
+
+    captured = []
+    mocker.patch('openpilot.system.ui.lib.wifi_manager.new_method_call',
+                 side_effect=lambda addr, member, sig='', body=(): (captured.append((member, body)), mocker.MagicMock())[1])
+
+    workers = []
+    mocker.patch('openpilot.system.ui.lib.wifi_manager.threading.Thread',
+                 side_effect=lambda target, **kw: type('T', (), {'start': lambda self: workers.append(target)})())
+
+    wm.connect_to_network("TestNet", "password123")
+    workers[-1]()
+
+    conn = next(body[0] for member, body in captured if member == 'AddAndActivateConnection2')
+    assert conn['802-11-wireless']['powersave'] == ('u', 2)

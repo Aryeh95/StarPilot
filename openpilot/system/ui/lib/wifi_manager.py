@@ -443,19 +443,25 @@ class WifiManager:
 
       self._wifi_state = wifi_state
 
-    # BAD PASSWORD
-    # - strong network rejects with NEED_AUTH+SUPPLICANT_DISCONNECT
-    # - weak/gone network fails with FAILED+NO_SECRETS
+    # BAD PASSWORD: the supplicant reached the WPA handshake and the AP rejected the key
     # TODO: sometimes on PC it's observed no future signals are fired if mouse is held down blocking wrong password dialog
-    elif ((new_state == NMDeviceState.NEED_AUTH and change_reason == NMDeviceStateReason.SUPPLICANT_DISCONNECT
-           and prev_state == NMDeviceState.CONFIG) or
-          (new_state == NMDeviceState.FAILED and change_reason == NMDeviceStateReason.NO_SECRETS)):
+    elif (new_state == NMDeviceState.NEED_AUTH and change_reason == NMDeviceStateReason.SUPPLICANT_DISCONNECT
+          and prev_state == NMDeviceState.CONFIG):
 
       # prev_state guard: real auth failures come from CONFIG (supplicant handshake).
       # Stale NEED_AUTH from a prior connection during network switching arrives with
       # prev_state=DISCONNECTED and must be ignored to avoid a false wrong-password callback.
       if self._wifi_state.ssid:
         self._enqueue_callbacks(self._need_auth, self._wifi_state.ssid)
+        self._set_connecting(None)
+
+    # CONNECTION FAILED (not a password problem): NM gives up with FAILED+NO_SECRETS when
+    # association/handshake times out without an explicit key rejection (weak AP, AP vanished,
+    # or AP never starts the 4-way handshake). Reset to disconnected instead of showing "wrong password".
+    elif new_state == NMDeviceState.FAILED and change_reason == NMDeviceStateReason.NO_SECRETS:
+      if self._wifi_state.ssid:
+        cloudlog.warning(f"Wi-Fi connection to {self._wifi_state.ssid!r} failed before authentication (no-secrets)")
+        self._enqueue_callbacks(self._disconnected)
         self._set_connecting(None)
 
     elif new_state in (NMDeviceState.NEED_AUTH, NMDeviceState.IP_CONFIG, NMDeviceState.IP_CHECK,
@@ -649,6 +655,8 @@ class WifiManager:
           'ssid': ('ay', ssid.encode("utf-8")),
           'hidden': ('b', hidden),
           'mode': ('s', 'infrastructure'),
+          # Override AGNOS default-wifi-powersave-on.conf (3) to avoid 5s sleep / STA kickouts
+          'powersave': ('u', 2),
         },
         'ipv4': {
           'method': ('s', 'auto'),

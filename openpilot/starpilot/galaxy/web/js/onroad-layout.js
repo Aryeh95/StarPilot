@@ -809,7 +809,7 @@ export const OnroadLayoutPage = {
       const label = { Distance: [["118 ft"], ["64 ft"]], Speed: [["47 mph"], ["39 mph"]],
         "Relative speed": [["+9 mph"], ["+1 mph"]], "Distance and speed": [["118 ft", "47 mph"], ["64 ft", "39 mph"]] }[
         this.displayValue("LeadInfo")] || [[], []]
-      const [width] = this.leadScale()
+      const [width] = this.leadScale
       return [{ x: -62, y: -6, width: 26 * width, label: label[0] }, { x: 62, y: 10, width: 34 * width, label: label[1] }]
     },
     displayGroups() {

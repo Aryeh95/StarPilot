@@ -192,7 +192,13 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     radar_state = sm['radarState'] if sm.valid['radarState'] else None
     lead_one = radar_state.leadOne if radar_state else None
     lead_display = self.lead_display
-    show_lead = self._longitudinal_control if lead_display is None else lead_display[0]
+    markers = self._markers
+    if lead_display is not None:
+      show_lead, info_mode, info_metric = lead_display
+    elif markers is not None:
+      show_lead, info_mode, info_metric = markers.indicator, markers.info_mode, markers.metric
+    else:
+      show_lead, info_mode, info_metric = self._longitudinal_control, 0, None
     render_lead_indicator = show_lead and radar_state is not None
     params = getattr(self, "_params", None)
     if params is not None:
@@ -233,8 +239,6 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     self._draw_lane_lines()
     self._draw_path(sm)
     self._lead_label_rects = []
-    info_mode = lead_display[1] if lead_display is not None else 0
-    info_metric = lead_display[2] if lead_display is not None else None
     if render_lead_indicator and radar_state:
       self._draw_lead_indicator(radar_state, info_mode=info_mode, info_metric=info_metric)
     if adjacent_state is not None:

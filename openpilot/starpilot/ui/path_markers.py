@@ -30,6 +30,9 @@ URGENCY_DISTANCE, URGENCY_SPEED = 40.0, 10.0  # m, m/s: the old chevron's closen
 LEAD_OPACITY = {False: (0.7, 1.0), True: (0.35, 0.5)}  # (calm, urgent), keyed by disengaged
 STOP_OPACITY = 0.9  # white while planned; the committed red is drawn at full strength
 TEXT_MIN = 16  # px; lead text fades out below this size rather than shrink unreadably
+# Lead Size (Standard, Compact, Minimal): line half-width in m, its cap as a share of the screen, and a scale on the
+# renderer's readout text (LEAD_INFO_FONT and LEAD_INFO_MIN) and line thickness (LINE_PX). Standard is upstream's.
+LEAD_SIZES = ((LEAD_HALF_WIDTH, WIDTH_CAP, 1.0), (0.65, 0.22, 0.8), (0.45, 0.15, 0.62))
 STOP_FADE = (6.0, 10.0)  # m, the stop line fades out over this range as the car closes in
 
 # Planned stop, ported from openpilot master's mici model renderer.
@@ -47,6 +50,7 @@ class PathMarkerInput:
   metric: bool | None = None
   lateral_active: bool = False
   stop_committed: bool = False
+  size: int = 0  # Lead Size: 0 Standard, 1 Compact, 2 Minimal
   adjacent: bool = False  # radar-tracked cars in the next lanes, large layout only
 
 
@@ -59,7 +63,8 @@ def path_markers(state) -> PathMarkerInput:
   return PathMarkerInput(indicator=indicator, info_mode=int(appearance.lead_info_mode), metric=appearance.lead_info_metric,
                          lateral_active=bool(state.lateral_active),
                          stop_committed=indicator and (stop_active(state) or bool(state.force_stop)),
-                         adjacent=indicator and bool(getattr(appearance, 'show_adjacent_leads', False)))
+                         adjacent=indicator and bool(getattr(appearance, 'show_adjacent_leads', False)),
+                         size=int(getattr(appearance, 'lead_marker_size', 0)))
 
 
 def valid_lead_numbers(lead) -> bool:
@@ -191,6 +196,11 @@ class PathMarkers:
   def _draw_offset(self) -> tuple[float, float]:
     return 0.0, 0.0
 
+  def _lead_size(self) -> tuple[float, float, float]:
+    """(half-width m, width cap share, text and thickness scale) for the chosen Lead Size."""
+    size = self._marker_input().size
+    return LEAD_SIZES[size] if 0 <= size < len(LEAD_SIZES) else LEAD_SIZES[0]
+
   def _lead_source(self, sm) -> tuple[float, object] | None:
     """(camera distance, display values) of the car being followed, from the model in e2e and radar otherwise.
 
@@ -229,7 +239,8 @@ class PathMarkers:
       # centered on the path, so the line never follows the car's drift within its lane
       d = lead.d_filter.x
       y = float(np.interp(d, path[:, 0], path[:, 1]))
-      box = self._road_strip(d, y - LEAD_HALF_WIDTH, y + LEAD_HALF_WIDTH, cap=True, hold=True)
+      half_width = self._lead_size()[0]
+      box = self._road_strip(d, y - half_width, y + half_width, cap=True, hold=True)
     if box is None:
       lead.lose()
     else:
@@ -265,7 +276,7 @@ class PathMarkers:
     if stop.fade_filter.x < 0.01:
       stop.strip = stop.box = None
 
-  def _road_strip(self, d: float, y_a: float, y_b: float, *, cap: bool, hold: bool) -> np.ndarray | None:
+  def _road_strip(self, d: float, y_a: float, y_b: float, *, cap: bool | float, hold: bool) -> np.ndarray | None:
     """Screen corners of a STRIP_DEPTH-deep strip lying on the road from distance d back toward the car, painted
     like the path; its on-screen depth stays within LINE_PX so it never thins out or grows into a block."""
     path = self._path.raw_points
@@ -281,11 +292,14 @@ class PathMarkers:
     depth = float(np.linalg.norm(strip[near_edge].mean(axis=0) - strip[far].mean(axis=0)))
     if not np.isfinite(strip).all() or depth < 1e-6 or abs(strip[2, 0] - strip[1, 0]) < 1:
       return None
-    strip[near_edge] = strip[far] + (strip[near_edge] - strip[far]) * (np.clip(depth, *self.LINE_PX) / depth)
+    # lead and side lines (cap) take the Lead Size's thickness; the stop line keeps the renderer's
+    line_px = tuple(px * self._lead_size()[2] for px in self.LINE_PX) if cap else self.LINE_PX
+    strip[near_edge] = strip[far] + (strip[near_edge] - strip[far]) * (np.clip(depth, *line_px) / depth)
     rect, width = self._rect, float(strip[:, 0].max() - strip[:, 0].min())
-    if cap and width > WIDTH_CAP * rect.width:
+    cap_share = self._lead_size()[1] if cap is True else float(cap)
+    if cap and width > cap_share * rect.width:
       mid = float(strip[:, 0].mean())
-      strip[:, 0] = mid + (strip[:, 0] - mid) * (WIDTH_CAP * rect.width / width)
+      strip[:, 0] = mid + (strip[:, 0] - mid) * (cap_share * rect.width / width)
     if hold:
       strip[:, 1] -= max(0.0, float(strip[:, 1].max()) - (rect.y + rect.height - self.LINE_PX[1]))
     return strip.astype(np.float32)
@@ -309,31 +323,54 @@ class PathMarkers:
     if text:
       self._draw_lead_info(lead.box, text, min(1.0, alpha / LEAD_OPACITY[True][0]), stop.box)
 
-  def _draw_lead_info(self, line: rl.Rectangle, text: str, alpha: float, avoid: rl.Rectangle | None):
-    """The number over a smaller unit, as large as fits the path under the lead line (LEAD_INFO_MIN to LEAD_INFO_FONT); centered
-    below the line, or above it when there's no room or it would cover the stop line. Fades out below TEXT_MIN."""
-    font, gap, rect = gui_app.font(FontWeight.SEMI_BOLD), self.LINE_PX[1], self._rect
-    number, _, unit = text.partition(" ")
-    cap = self.LEAD_INFO_FONT
-    widest = max(measure_text_cached(font, number, cap).x, measure_text_cached(font, unit, round(cap * self.UNIT_SCALE)).x)
-    size = max(cap * min(1.0, line.width / widest), self.LEAD_INFO_MIN)
-    alpha *= min(max((size - TEXT_MIN + 2) / 2, 0.0), 1.0)
-    if alpha <= 0:
-      return
-    unit_size = size * self.UNIT_SCALE
-    lines = [(number, size, measure_text_cached(font, number, round(size)).x)]
-    if unit:
-      lines.append((unit, unit_size, measure_text_cached(font, unit, round(unit_size)).x))
+  def _lead_info_layout(self, line: rl.Rectangle, text: str, cap: float, minimum: float):
+    """(lines, width, height, fade) for a readout: the number over a smaller unit, or for two readouts ("82 ft\\n42 mph")
+    one line each; as large as fits the line's width (minimum to cap). fade drops it out below TEXT_MIN."""
+    font = gui_app.font(FontWeight.SEMI_BOLD)
+    if "\n" in text:
+      parts = text.split("\n")
+      widest = max(measure_text_cached(font, part, round(cap)).x for part in parts)
+      size = max(cap * min(1.0, line.width / widest), minimum) if widest > 0 else 0.0
+      lines = [(part, size, measure_text_cached(font, part, round(size)).x) for part in parts]
+    else:
+      number, _, unit = text.partition(" ")
+      widest = max(measure_text_cached(font, number, cap).x, measure_text_cached(font, unit, round(cap * self.UNIT_SCALE)).x)
+      size = max(cap * min(1.0, line.width / widest), minimum) if widest > 0 else 0.0
+      lines = [(number, size, measure_text_cached(font, number, round(size)).x)]
+      if unit:
+        unit_size = size * self.UNIT_SCALE
+        lines.append((unit, unit_size, measure_text_cached(font, unit, round(unit_size)).x))
     # draw_text_ex draws FONT_SCALE larger than the size it is given, so stack and place by the drawn size
     width, height = max(w for _, _, w in lines), sum(s for _, s, _ in lines) * FONT_SCALE
+    return lines, width, height, min(max((size - TEXT_MIN + 2) / 2, 0.0), 1.0)
+
+  def _lead_info_rect(self, line: rl.Rectangle, width: float, height: float, above: bool) -> rl.Rectangle:
+    gap, rect = self.LINE_PX[1], self._rect
     center = min(max(line.x + line.width / 2, rect.x + gap + width / 2), rect.x + rect.width - gap - width / 2)
-    y = line.y + line.height + gap
-    if y + height > rect.y + rect.height - gap or (avoid is not None and rl.check_collision_recs(
-        rl.Rectangle(center - width / 2, y, width, height), avoid)):
-      y = line.y - gap - height
-    a, o = int(255 * alpha), max(1, round(size / 30))  # outline grows with the text so it holds over bright road
+    return rl.Rectangle(center - width / 2, line.y - gap - height if above else line.y + line.height + gap, width, height)
+
+  def _lead_info_place(self, line: rl.Rectangle, width: float, height: float, avoid: rl.Rectangle | None) -> rl.Rectangle:
+    """Centered below the line, or above it when there's no room or it would cover the stop line."""
+    rect, gap = self._rect, self.LINE_PX[1]
+    below = self._lead_info_rect(line, width, height, False)
+    if below.y + height > rect.y + rect.height - gap or (avoid is not None and rl.check_collision_recs(below, avoid)):
+      return self._lead_info_rect(line, width, height, True)
+    return below
+
+  def _draw_lead_info(self, line: rl.Rectangle, text: str, alpha: float, avoid: rl.Rectangle | None):
+    scale = self._lead_size()[2]
+    lines, width, height, fade = self._lead_info_layout(line, text, self.LEAD_INFO_FONT * scale, self.LEAD_INFO_MIN * scale)
+    alpha *= fade
+    if alpha <= 0:
+      return
+    self._draw_info_lines(lines, self._lead_info_place(line, width, height, avoid), alpha)
+
+  @staticmethod
+  def _draw_info_lines(lines, box: rl.Rectangle, alpha: float):
+    font = gui_app.font(FontWeight.SEMI_BOLD)
+    a, center, y = int(255 * alpha), box.x + box.width / 2, box.y
     for label, label_size, label_width in lines:
-      x = center - label_width / 2
+      x, o = center - label_width / 2, max(1, round(label_size / 30))  # outline grows with the text so it holds over bright road
       for dx, dy in ((-o, -o), (0, -o), (o, -o), (-o, 0), (o, 0), (-o, o), (0, o), (o, o)):
         rl.draw_text_ex(font, label, rl.Vector2(x + dx, y + dy), label_size, 0, rl.Color(0, 0, 0, a))
       rl.draw_text_ex(font, label, rl.Vector2(x, y), label_size, 0, rl.Color(255, 255, 255, a))

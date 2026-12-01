@@ -146,14 +146,16 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   :transform="'translate(' + (roadBounds.x + roadBounds.width * .48) + ' ' + (roadBounds.y + roadBounds.height * .53) + ') scale(' + (state.profile === 'compact' ? 1 : 3) + ')'"
                   @pointerdown.stop @click="openLeadEditor" @keydown.enter.prevent="openLeadEditor" @keydown.space.prevent="openLeadEditor">
                   <rect :x="adjacentPreview.length ? -87 : -32" y="-29" :width="adjacentPreview.length ? 174 : 64" height="53" fill="transparent" />
-                  <rect x="-25" y="4" width="50" height="4" rx="2" :fill="leadColor"
+                  <rect :x="-25 * leadScale[0]" y="4" :width="50 * leadScale[0]" :height="4 * leadScale[1]" rx="2" :fill="leadColor"
                     :opacity="displayValue('HideLeadMarker') === 'On' ? 1 : .45" />
-                  <text v-if="leadPreviewLabel" y="20" text-anchor="middle" font-size="12" font-weight="600" fill="white"
-                    stroke="#101014" stroke-width="2" paint-order="stroke">{{ leadPreviewLabel }}</text>
+                  <text v-if="leadPreviewLabel.length" y="20" text-anchor="middle" :font-size="12 * leadScale[1]" font-weight="600" fill="white"
+                    stroke="#101014" stroke-width="2" paint-order="stroke">
+                    <tspan v-for="(line, index) in leadPreviewLabel" :key="line" x="0" :dy="index ? 12 * leadScale[1] : 0">{{ line }}</tspan></text>
                   <g v-for="car in adjacentPreview" :key="car.x">
-                    <rect :x="car.x - car.width / 2" :y="car.y" :width="car.width" height="3" rx="1.5" :fill="leadColor" opacity=".6" />
-                    <text v-if="car.label" :x="car.x" :y="car.y + 13" text-anchor="middle" font-size="9" font-weight="600" fill="white"
-                      stroke="#101014" stroke-width="2" paint-order="stroke">{{ car.label }}</text>
+                    <rect :x="car.x - car.width / 2" :y="car.y" :width="car.width" :height="3 * leadScale[1]" rx="1.5" :fill="leadColor" opacity=".6" />
+                    <text v-if="car.label.length" :x="car.x" :y="car.y + 13" text-anchor="middle" :font-size="9 * leadScale[1]" font-weight="600"
+                      fill="white" stroke="#101014" stroke-width="2" paint-order="stroke">
+                      <tspan v-for="(line, index) in car.label" :key="line" :x="car.x" :dy="index ? 9 * leadScale[1] : 0">{{ line }}</tspan></text>
                   </g>
                   <rect class="gx-layout__selection" :x="adjacentPreview.length ? -84 : -29" y="-29" :width="adjacentPreview.length ? 168 : 58" height="50" rx="4" fill="none" stroke="#b799ff" stroke-dasharray="3 2" />
                 </g>

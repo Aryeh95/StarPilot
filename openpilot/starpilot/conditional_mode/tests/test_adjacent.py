@@ -13,7 +13,7 @@ MONO = 100_000_000_000
 BOOT = MONO + 2_000_000_000
 
 
-def wire_model(*, left=-1.8, right=1.8, origin=0.0, step=5.0, bad_length=False, nonmonotonic=False):
+def wire_model(*, left=-1.8, right=1.8, origin=0.0, step=5.0, bad_length=False, nonmonotonic=False, edges=None, edge_std=0.3):
   event = messaging.new_message('modelV2', valid=True)
   event.modelV2.timestampEof = BOOT + 10_000_000
   lines = event.modelV2.init('laneLines', 4)
@@ -23,6 +23,11 @@ def wire_model(*, left=-1.8, right=1.8, origin=0.0, step=5.0, bad_length=False, 
   for index, line in enumerate(lines):
     line.x = xs[:-1] if bad_length and index == 1 else xs
     line.y = [left if index == 1 else right if index == 2 else 0.0] * len(line.x)
+  if edges is not None:
+    road_edges = event.modelV2.init('roadEdges', 2)
+    for edge, y in zip(road_edges, edges, strict=True):
+      edge.x, edge.y = xs, [y] * len(xs)
+    event.modelV2.roadEdgeStds = [edge_std, edge_std]
   return messaging.log_from_bytes(event.to_bytes()).modelV2
 
 
@@ -53,6 +58,27 @@ def frame(*, tracks=(), model=None, primary=frozenset(), standstill=False, speed
 
 
 class TestAdjacentEvidence(unittest.TestCase):
+  def test_shown_cars_are_moving_cars_in_the_next_lane_inside_the_road_edge(self):
+    highway = 25.5  # m/s, 57 mph
+    barrier = AdjacentTrack(1, 16.5, 3.6, 1.34)  # a barrier's 3 mph radar reading, the left lane's width away
+    car = AdjacentTrack(2, 30.0, 3.4, 24.0)
+    result = evaluate(frame(tracks=(barrier,), speed=highway))
+    self.assertIsNone(result.left, 'a barrier read at 3 mph is not shown at 57 mph')
+    self.assertTrue(result.ambiguous, 'the ambiguity verdict is unchanged')
+    self.assertEqual(evaluate(frame(tracks=(barrier, car), speed=highway)).left.track_id, 2)
+    self.assertEqual(evaluate(frame(tracks=(AdjacentTrack(3, 12.0, 3.4, 3.0),), speed=5.0)).left.track_id, 3,
+                     'slow traffic is still shown when we are slow too')
+    two_over = evaluate(frame(tracks=(AdjacentTrack(4, 20.0, 6.4, 24.0), AdjacentTrack(5, 20.0, -6.4, 24.0)), speed=highway))
+    self.assertEqual((two_over.left, two_over.right), (None, None), 'only the next lane')
+    # a track at the road edge (curb, barrier) is not shown; an uncertain edge is not used
+    at_edge = (AdjacentTrack(6, 20.0, 3.6, 24.0), AdjacentTrack(7, 20.0, -3.6, 24.0))
+    edged = evaluate(frame(tracks=at_edge, speed=highway, model=wire_model(edges=(-4.0, 4.0))))
+    self.assertEqual((edged.left, edged.right), (None, None))
+    inside = evaluate(frame(tracks=at_edge, speed=highway, model=wire_model(edges=(-5.6, 5.6))))
+    self.assertEqual((inside.left.track_id, inside.right.track_id), (6, 7))
+    unsure = evaluate(frame(tracks=at_edge, speed=highway, model=wire_model(edges=(-4.0, 4.0), edge_std=2.0)))
+    self.assertEqual((unsure.left.track_id, unsure.right.track_id), (6, 7))
+
   def test_current_radard_track_fields_adapt_without_lead_two(self):
     raw = Track(17, 8.0, KalmanParams(DT_MDL))
     raw.update(25.0, 3.0, -2.0, 8.0)
@@ -86,15 +112,17 @@ class TestAdjacentEvidence(unittest.TestCase):
   def test_closest_diagnostic_does_not_mask_another_qualified_track(self):
     # Frozen closest-first CCM misses the farther actual ambiguity. Preserve
     # closest diagnostics, but veto for any independently qualified track.
+    # The shown left car is the closest one in the next lane that moves faster than a barrier reads: the
+    # 6 m track is two lanes over and the 1 m/s one reads like a barrier, so the shown car is track 2.
     tracks = (AdjacentTrack(1, 10.0, 6.0, 8.0), AdjacentTrack(2, 20.0, 3.0, 8.0))
     result = evaluate(frame(tracks=tracks))
     self.assertTrue(result.ambiguous)
     assert result.left is not None
-    self.assertEqual(result.left.track_id, 1)
+    self.assertEqual(result.left.track_id, 2)
     slow_near = evaluate(frame(tracks=(AdjacentTrack(1, 10.0, 3.0, 1.0), AdjacentTrack(2, 20.0, 3.0, 8.0))))
     self.assertTrue(slow_near.ambiguous)
     assert slow_near.left is not None
-    self.assertEqual(slow_near.left.track_id, 1)
+    self.assertEqual(slow_near.left.track_id, 2)
     self.assertFalse(evaluate(frame()).ambiguous)
     self.assertFalse(evaluate(frame(tracks=tracks, standstill=True)).ambiguous)
     self.assertIsNone(evaluate(replace(frame(), radar_available=False)).ambiguous)

@@ -116,7 +116,10 @@ class UnknownKeyName(Exception):
 
 
 # Persistent keys added in Python beyond prebuilt libparams_c.so so the device
-# runs without needing an on-device SCons rebuild.
+# runs without needing an on-device SCons rebuild. They live in their own folder
+# beside the params folder: Params::clearAll, which manager runs at every start,
+# deletes every file in the params folder that isn't a compiled key.
+EXTRA_DIRECTORY = "starpilot_extra"
 _EXTRA_PERSISTENT_KEY_SPECS: dict[str, tuple[ParamKeyType, bytes]] = {
   "PauseLateralOnOverride": (ParamKeyType.BOOL, b"0"),
   "AdjacentLeadsUI": (ParamKeyType.BOOL, b"1"),
@@ -148,7 +151,12 @@ class Params:
 
   def _extra_path(self, name: str) -> Path:
     root = _copy_string(params_get_path(self.p, b"", 0))
-    base = Path(root.decode()) if root else Path(params_path(self.d)) / "d"
+    params_folder = Path(root.decode()) if root else Path(params_path(self.d)) / "d"
+    # a sibling of the params folder, so the lock and atomic writes that use the params root still apply
+    base = params_folder.parent / EXTRA_DIRECTORY
+    if not getattr(self, "_extra_ready", False):
+      base.mkdir(parents=True, exist_ok=True)
+      self._extra_ready = True
     return base / name
 
   def _extra_read(self, name: str) -> bytes | None:

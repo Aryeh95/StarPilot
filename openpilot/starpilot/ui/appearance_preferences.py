@@ -40,6 +40,7 @@ class LeadMarkerSize(IntEnum):
 
 
 LEAD_SIZE_LABELS = ("Standard", "Compact", "Minimal")
+DEFAULT_LEAD_SIZE = LeadMarkerSize.COMPACT
 
 
 def format_lead_info(lead, mode: int, metric: bool | None) -> str:
@@ -88,7 +89,7 @@ def read_lead_size(params: Any) -> SavedLeadSize:
   if not readable:
     return SavedLeadSize(raw, None, False)
   if raw is None:
-    return SavedLeadSize(None, LeadMarkerSize.STANDARD, True)
+    return SavedLeadSize(None, DEFAULT_LEAD_SIZE, True)
   if raw not in (b"0", b"1", b"2"):
     return SavedLeadSize(raw, None, True)
   return SavedLeadSize(raw, LeadMarkerSize(int(raw)), True)
@@ -208,7 +209,7 @@ class OnroadAppearance:
   lead_info_mode: LeadInfoMode = LeadInfoMode.OFF
   lead_info_metric: bool | None = False
   show_adjacent_leads: bool = True
-  lead_marker_size: LeadMarkerSize = LeadMarkerSize.STANDARD
+  lead_marker_size: LeadMarkerSize = DEFAULT_LEAD_SIZE
   camera_view: CameraViewChoice = CameraViewChoice.STANDARD
   driver_camera_on_reverse: bool = False
   hide_personality_alerts: bool = False
@@ -236,7 +237,7 @@ def onroad_appearance(params: Any) -> OnroadAppearance:
     show_stock_confidence_ball=values["StockConfidenceBallWidget"] is True,
     show_lead_indicator=values["HideLeadMarker"] is False,
     show_adjacent_leads=values["AdjacentLeadsUI"] is not False,
-    lead_marker_size=read_lead_size(params).value or LeadMarkerSize.STANDARD,
+    lead_marker_size=lead_size if (lead_size := read_lead_size(params).value) is not None else DEFAULT_LEAD_SIZE,
     lead_info_mode=saved_lead_info.mode if values["HideLeadMarker"] is False and saved_lead_info.mode is not None else LeadInfoMode.OFF,
     lead_info_metric=metric,
     camera_view=camera_view if camera_view is not None else CameraViewChoice.STANDARD,

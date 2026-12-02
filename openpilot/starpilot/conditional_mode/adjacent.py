@@ -19,6 +19,11 @@ MODEL_MAX_AGE_NS = 150_000_000
 MODEL_EOF_MAX_AGE_NS = 150_000_000
 CLOCK_PAIR_MAX_SKEW_NS = 1_000_000
 MAX_TRACKS = 256
+# The left/right cars shown on screen (not the ambiguity verdict): a car in the next lane only, moving.
+NEXT_LANE_M = 4.0  # center at most this far past our lane line
+EDGE_MARGIN_M = 0.6  # and at least this far inside the model's road edge, where curbs and barriers sit
+EDGE_MAX_STD_M = 1.0  # a road edge less certain than this is not used
+SHOWN_SPEED = (2.0, 0.1)  # m/s + share of ego speed: radar noise on a stationary barrier grows with ego speed
 
 
 @dataclass(frozen=True)
@@ -122,6 +127,24 @@ def _geometry(model: object) -> tuple[tuple[float, ...], tuple[float, ...], tupl
   return lx, ly, rx, ry
 
 
+def _road_edges(model: object) -> tuple[tuple[tuple[float, ...], tuple[float, ...]] | None, ...]:
+  """(left, right) road edges as (x, y), each None when missing or too uncertain to bound the next lane."""
+  edges: list[tuple[tuple[float, ...], tuple[float, ...]] | None] = [None, None]
+  try:
+    stds = tuple(model.roadEdgeStds)
+    for i, edge in enumerate(tuple(model.roadEdges)[:2]):
+      xs, ys = normalized_origin(tuple(edge.x)), tuple(edge.y)
+      std = _finite(stds[i], 0.0, 100.0) if i < len(stds) else None
+      if (std is None or std > EDGE_MAX_STD_M or len(xs) != len(ys) or len(xs) < 2 or
+          any(_finite(v, 0.0, 500.0) is None for v in xs) or any(_finite(v, -30.0, 30.0) is None for v in ys) or
+          any(b <= a for a, b in zip(xs, xs[1:], strict=False))):
+        continue
+      edges[i] = (xs, ys)
+  except (AttributeError, TypeError, ValueError, OverflowError, IndexError):
+    return (None, None)
+  return tuple(edges)
+
+
 def _at(xs: tuple[float, ...], ys: tuple[float, ...], distance: float) -> float:
   # Clamp outside the modeled x range.
   if distance <= xs[0]:
@@ -203,18 +226,28 @@ def evaluate(frame: AdjacentFrame) -> AdjacentObservation:
   left = None
   right = None
   ambiguous = False
+  left_edge, right_edge = _road_edges(frame.model)
+  shown_speed = SHOWN_SPEED[0] + SHOWN_SPEED[1] * frame.ego_speed_mps
   for track in frame.tracks:
     if track.speed_mps < 1.0 or track.track_id in frame.primary_track_ids or track.distance_m > coverage:
       continue
     model_y = -track.lateral_m
     candidate = AdjacentCandidate(track.track_id, track.distance_m, track.lateral_m, track.speed_mps)
-    if model_y < _at(left_x, left_y, track.distance_m):
-      if left is None or track.distance_m < left.distance_m:
+    # shown only when in the next lane, clear of the road edge, and moving faster than a barrier reads
+    shown = track.speed_mps > shown_speed
+    line = _at(left_x, left_y, track.distance_m)
+    if model_y < line:
+      if (shown and model_y >= line - NEXT_LANE_M and
+          (left_edge is None or model_y > _at(*left_edge, track.distance_m) + EDGE_MARGIN_M) and
+          (left is None or track.distance_m < left.distance_m)):
         left = candidate
       if not frame.standstill:
         ambiguous |= abs(track.lateral_m) <= 5.5 and track.speed_mps > 1.0 and track.distance_m < max_distance
-    if model_y > _at(right_x, right_y, track.distance_m):
-      if right is None or track.distance_m < right.distance_m:
+    line = _at(right_x, right_y, track.distance_m)
+    if model_y > line:
+      if (shown and model_y <= line + NEXT_LANE_M and
+          (right_edge is None or model_y < _at(*right_edge, track.distance_m) - EDGE_MARGIN_M) and
+          (right is None or track.distance_m < right.distance_m)):
         right = candidate
       if not frame.standstill:
         ambiguous |= abs(track.lateral_m) <= 5.5 and track.speed_mps > 1.0 and track.distance_m < max_distance

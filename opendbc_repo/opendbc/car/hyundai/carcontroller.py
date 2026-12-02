@@ -647,7 +647,9 @@ class CarController(CarControllerBase):
         stock_cluster = cluster_source.current(clock_boot_ns()) if cluster_source is not None else None
         can_sends.append(hyundaicanfd.create_lfahda_cluster(self.packer, self.CAN, CC.enabled, lfa_icon=canfd_lfa_icon,
                                                          stock_cluster=stock_cluster, owned_lfa_status=stock_popup_owned,
-                                                         legacy_lane_display=sportage_legacy_display))
+                                                         legacy_lane_display=sportage_legacy_display,
+                                                         # the EV6 camera shows its handover fault as Check Highway Driving Assist
+                                                         owned_popups=(3, 4) if self.CP.carFingerprint == CAR.KIA_EV6 else (3,)))
 
     # blinkers
     if lka_steering and self.CP.flags & HyundaiFlags.CANFD_ENABLE_BLINKERS:

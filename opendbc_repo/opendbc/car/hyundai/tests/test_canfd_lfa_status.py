@@ -727,7 +727,8 @@ def test_actual_startup_popup_ownership_preserves_failures_and_hands_off(car, al
     for address, body, bus in packets:
       if address == 0x1E0 and bus == ci.CC.CAN.ECAN and tick >= 15:
         observed.append(body[4] & 7)
-  assert observed and all(v == (0 if popup == 3 else popup) for v in observed)
+  owned = (3, 4) if car == CAR.KIA_EV6 else (3,)  # the EV6 shows the handover fault as popup 4, Check Highway Driving Assist
+  assert observed and all(v == (0 if popup in owned else popup) for v in observed)
 
 
 @pytest.mark.parametrize('car', (CAR.HYUNDAI_KONA_2ND_GEN, CAR.HYUNDAI_KONA_HEV_2ND_GEN, CAR.HYUNDAI_KONA_EV_2ND_GEN,
@@ -1125,3 +1126,27 @@ def test_sportage_legacy_lane_display_is_scoped_and_fault_aware(popup, case, clo
   assert output[0x12A][6] >> 6 == int(case == 'camera_failure')
   assert (int.from_bytes(output[0x12A], 'little') >> 41) & 0xFFF == 1024
   assert output[0x1E0][4] & 7 == (0 if case == 'recorded' and popup != 7 else popup)
+
+
+@pytest.mark.parametrize('popup', range(8))
+@pytest.mark.parametrize('owned', (False, True))
+@pytest.mark.parametrize('owned_popups', ((3,), (3, 4)))
+def test_owned_handover_clears_only_the_listed_camera_popups(popup, owned, owned_popups):
+  cp = params(CAR.KIA_EV6)
+  packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
+  _, body, _ = cluster(packer, 2, 9)
+  stock = bytearray(body)
+  stock[4] = (stock[4] & 0xF8) | popup
+  stock[:2] = hkg_can_fd_checksum(0x1E0, None, stock).to_bytes(2, 'little')
+  message = create_lfahda_cluster(packer, CanBus(cp), True, stock_cluster=bytes(stock), owned_lfa_status=owned,
+                                  owned_popups=owned_popups)
+  cleared = owned and popup in owned_popups
+  assert message[1][4] & 7 == (0 if cleared else popup)
+  assert message[1][4] & 0xF8 == stock[4] & 0xF8 and message[1][7] == stock[7] and message[1][14] == stock[14]
+  assert int.from_bytes(message[1][:2], 'little') == hkg_can_fd_checksum(0x1E0, None, bytearray(message[1]))
+
+
+def test_ev6_controller_owns_the_check_hda_popup():
+  import inspect
+  from opendbc.car.hyundai import carcontroller
+  assert "owned_popups=(3, 4) if self.CP.carFingerprint == CAR.KIA_EV6 else (3,)" in inspect.getsource(carcontroller)

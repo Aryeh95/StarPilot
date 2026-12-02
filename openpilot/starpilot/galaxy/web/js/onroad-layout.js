@@ -796,7 +796,7 @@ export const OnroadLayoutPage = {
     leadRows() { return ["HideLeadMarker", "LeadInfo", "LeadMarkerSize", "AdjacentLeadsUI"].map(key => this.displayRow(key)).filter(Boolean) },
     leadColor() { return this.roadStyle.leadMarker || "#FFFFFFFF" },
     // Lead Size as the car draws it: (line width, text) scale against Standard
-    leadScale() { return { Compact: [.72, .8], Minimal: [.5, .62] }[this.displayValue("LeadMarkerSize")] || [1, 1] },
+    leadScale() { return { Standard: [1, 1], Minimal: [.5, .62] }[this.displayValue("LeadMarkerSize")] || [.72, .8] },  // unset is Compact, the default
     leadPreviewLabel() {
       return this.displayValue("HideLeadMarker") === "On" ?
         ({ Distance: ["82 ft"], Speed: ["42 mph"], "Relative speed": ["+4 mph"], "Distance and speed": ["82 ft", "42 mph"] }[

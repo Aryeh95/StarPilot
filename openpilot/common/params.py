@@ -123,7 +123,7 @@ EXTRA_DIRECTORY = "starpilot_extra"
 _EXTRA_PERSISTENT_KEY_SPECS: dict[str, tuple[ParamKeyType, bytes]] = {
   "PauseLateralOnOverride": (ParamKeyType.BOOL, b"0"),
   "AdjacentLeadsUI": (ParamKeyType.BOOL, b"1"),
-  "LeadMarkerSize": (ParamKeyType.INT, b"0"),
+  "LeadMarkerSize": (ParamKeyType.INT, b"1"),
 }
 
 

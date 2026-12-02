@@ -8,8 +8,8 @@ import math
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.onroad_customization import MAX_BYTES, PARAM_KEY, decode_document, default_document
-from openpilot.starpilot.ui.appearance_preferences import (CAMERA_LABELS, DEFAULTS, LEAD_INFO_LABELS, LEAD_SIZE_LABELS, MAX_RAW_BYTES,
-                                                          RETIRED_DISPLAY_KEYS, read_camera_view, read_lead_info, read_lead_size,
+from openpilot.starpilot.ui.appearance_preferences import (CAMERA_LABELS, DEFAULT_LEAD_SIZE, DEFAULTS, LEAD_INFO_LABELS, LEAD_SIZE_LABELS,
+                                                          MAX_RAW_BYTES, RETIRED_DISPLAY_KEYS, read_camera_view, read_lead_info, read_lead_size,
                                                           read_visibility)
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest, FeatureSettingsState, SettingLevel
 from openpilot.starpilot.ui.presentation import Profile
@@ -79,8 +79,8 @@ class AppearanceOwner:
                                available=parked and size.readable and marker_on,
                                reason="Turn on Lead Indicator first" if not marker_on else
                                       "Saved choice cannot be read" if not size.readable else
-                                      "Choose Standard to repair" if not valid else "",
-                               repair_value="Standard" if size.readable and not valid else ""))
+                                      "Choose Compact to repair" if not valid else "",
+                               repair_value=LEAD_SIZE_LABELS[DEFAULT_LEAD_SIZE] if size.readable and not valid else ""))
         continue
       if key == "LeadInfo":
         saved = read_lead_info(self.params)
@@ -107,7 +107,7 @@ class AppearanceOwner:
                              available=parked and saved.readable, reason=reason, repair_value=repair))
     defaults = {key: ('On' if (not value if key in ('HideLeadMarker', 'StockConfidenceBallWidget') else value) else 'Off')
                 for key, value in DEFAULTS.items()}
-    defaults.update(CameraView='Standard', LeadInfo='Off', LeadMarkerSize='Standard')
+    defaults.update(CameraView='Standard', LeadInfo='Off', LeadMarkerSize=LEAD_SIZE_LABELS[DEFAULT_LEAD_SIZE])
     rows = tuple(replace(row, default_value=defaults[row.key]) if row.key in defaults else row for row in rows)
     raw, document = self._motion_source()
     # Galaxy edits this same switch in its per-screen widget editor.

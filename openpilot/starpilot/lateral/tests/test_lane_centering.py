@@ -1272,3 +1272,20 @@ class TestCamryHighwayCentering(unittest.TestCase):
       TestCurvePositionFeedback.run_fresh(controller, source, 300, following=False)
     self.assertGreater(baseline._position_trim, 0.)
     self.assertEqual(damped._position_trim, baseline._position_trim)
+
+
+class TestAcquireTau(unittest.TestCase):
+  def test_slower_acquire_reaches_the_same_correction_more_gently(self):
+    from openpilot.starpilot.lateral.lane_centering import ACQUIRE_TAU, EV6_ACQUIRE_TAU
+    source = observation()
+    default, ev6 = LaneCenteringController(), LaneCenteringController(acquire_tau=EV6_ACQUIRE_TAU)
+    first_default, first_ev6 = default.update(source), ev6.update(source)
+    self.assertGreater(abs(first_default.correction), 0.)
+    self.assertAlmostEqual(first_ev6.correction / first_default.correction,
+                           (1. - math.exp(-.01 / EV6_ACQUIRE_TAU)) / (1. - math.exp(-.01 / ACQUIRE_TAU)), delta=1e-9)
+    final_default, final_ev6 = settled(default, source, 2000), settled(ev6, source, 2000)
+    self.assertAlmostEqual(final_ev6.correction, final_default.correction, delta=abs(final_default.correction) * 1e-3)
+
+  def test_controlsd_uses_the_slower_acquire_only_for_the_ev6(self):
+    source = (Path(__file__).parents[3] / "selfdrive/controls/controlsd.py").read_text()
+    self.assertIn("acquire_tau=EV6_ACQUIRE_TAU if self.CP.carFingerprint == HYUNDAI_CAR.KIA_EV6 else ACQUIRE_TAU", source)

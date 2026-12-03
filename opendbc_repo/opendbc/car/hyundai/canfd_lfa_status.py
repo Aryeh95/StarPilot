@@ -46,8 +46,18 @@ class CANFDLfaStatus:
   LENGTH = 16
   MAX_AGE_NS = MAX_AGE_NS
 
-  def __init__(self, bus, *, eps_response_margin_ns=0, track_camera_release=False):
+  def __init__(self, bus, *, eps_response_margin_ns=0, track_camera_release=False, retain_handover=False,
+               release_handover=False):
     self.bus = bus
+    # Keep a qualified handover fault owned for as long as the camera holds that same fault, so a pause in steering,
+    # a brief unhealthy sample or a re-engagement doesn't hand the camera's own fault back to the dash.
+    self.retain_handover = retain_handover
+    self.handover_fault_ns = 0
+    # A camera running its own lane centering alongside openpilot raises the same fault once it lets go of the
+    # steering (e.g. on losing the lane lines) and finds the EPS still active: that is a handover too.
+    self.release_handover = release_handover
+    self.camera_requesting = False
+    self.camera_request_off_ns = 0
     self.eps_response_margin_ns = eps_response_margin_ns
     self.track_camera_release = track_camera_release
     self.last_packet_ns = 0
@@ -127,6 +137,9 @@ class CANFDLfaStatus:
         self.camera_integrity = True
         body = bytes(data)
         camera_request = (body[6] >> 4) & 3
+        if self.camera_requesting and camera_request == 0:
+          self.camera_request_off_ns = stamp
+        self.camera_requesting = camera_request == 1
         camera_warning = self._system_fail(body)
         if self._ownership_warning(body) or (self.track_camera_release and camera_warning and camera_request == 1):
           if not self.camera_fault_since_ns:
@@ -200,17 +213,23 @@ class CANFDLfaStatus:
       self.display_fault_since_ns = self.display_last_active_ns = 0
       return False
     established = self.display_fault_since_ns == self.camera_fault_since_ns and self.display_fault_since_ns > 0
+    retained = self.retain_handover and 0 < self.handover_fault_ns == self.camera_fault_since_ns
     deadline = max(self.display_fault_since_ns + DISPLAY_FAULT_HOLD_NS, self.display_last_active_ns + DISPLAY_RELEASE_NS)
     if active:
-      if established and self.eps_active:
+      if (established or retained) and self.eps_active:
+        self.display_fault_since_ns = self.camera_fault_since_ns
         self.display_last_active_ns = now_ns
         return True
       qualified = (self.eps_active and 0 < self.request_since_ns <= self.eps_active_since_ns <= self.camera_fault_since_ns and
                    ((0 < self.camera_fault_since_ns - self.camera_healthy_ns <= MAX_AGE_NS) or
                     (self.camera_fault_since_ns == self.camera_healthy_ns and self.camera_fault_same_batch_healthy)) and
                    self.camera_fault_since_ns - self.eps_active_since_ns <= OWNERSHIP_RESPONSE_NS + self.eps_response_margin_ns)
-      if qualified:
-        self.display_fault_since_ns = self.camera_fault_since_ns
+      released = (self.release_handover and self.eps_active and
+                  0 < self.eps_active_since_ns <= self.camera_request_off_ns <= self.camera_fault_since_ns and
+                  0 < self.camera_fault_since_ns - self.camera_healthy_ns <= MAX_AGE_NS and
+                  self.camera_fault_since_ns - self.camera_request_off_ns <= OWNERSHIP_RESPONSE_NS + self.eps_response_margin_ns)
+      if qualified or released:
+        self.display_fault_since_ns = self.handover_fault_ns = self.camera_fault_since_ns
         self.display_last_active_ns = now_ns
         return True
       pending = 0 < self.request_since_ns <= now_ns <= self.request_since_ns + OWNERSHIP_RESPONSE_NS
@@ -228,7 +247,9 @@ class CANFDLfaStatus:
     if not healthy or not self.camera_integrity or not eps_fresh or not self.eps_healthy or not (normal or qualified_warning):
       self.popup_last_applied_ns = 0
       return False
-    if active and self.eps_active and 0 < self.request_since_ns <= self.eps_active_since_ns:
+    # a retained handover may resume after request_since_ns was cleared by an unhealthy sample
+    if active and self.eps_active and (0 < self.request_since_ns <= self.eps_active_since_ns or
+                                       (self.retain_handover and qualified_warning)):
       self.popup_last_applied_ns = now_ns
       return True
     return 0 < self.popup_last_applied_ns <= now_ns <= self.popup_last_applied_ns + DISPLAY_RELEASE_NS

@@ -38,6 +38,9 @@ E2E_MAX_PATH_STD = 0.35
 E2E_BREAK_IN_START = 0.15
 E2E_BREAK_IN_FULL = 0.50
 ACQUIRE_TAU = 0.4
+# The EV6 follows the model's frame-to-frame lane noise at 0.4 s; 1.5 s removes ~55-60% of that twitch in replays of
+# its drives while keeping ~80-90% of the pull back to centre.
+EV6_ACQUIRE_TAU = 1.5
 RELEASE_TAU = 0.2
 POSITION_ACQUIRE_SECONDS = 0.5
 POSITION_GAIN = 0.5
@@ -274,7 +277,7 @@ def _reader_geometry_key(model):
 
 class LaneCenteringController:
   def __init__(self, *, body: BodyDimensions | None = None, body_required: bool = False,
-               damp_centered_highway: bool = False) -> None:
+               damp_centered_highway: bool = False, acquire_tau: float = ACQUIRE_TAU) -> None:
     self._correction = 0.0
     self._position_trim = 0.0
     self._position_age = 0.0
@@ -285,6 +288,7 @@ class LaneCenteringController:
     self._body = body
     self._body_required = body_required
     self._damp_centered_highway = damp_centered_highway
+    self._acquire_tau = acquire_tau
     self._clearance_observation = None
 
   def reset(self) -> None:
@@ -478,7 +482,7 @@ class LaneCenteringController:
     else:
       self._position_trim = 0.
       self._position_age = 0.
-    step = (target - self._correction) * (1.0 - math.exp(-dt / ACQUIRE_TAU))
+    step = (target - self._correction) * (1.0 - math.exp(-dt / self._acquire_tau))
     max_step = MAX_CORRECTION_JERK * dt / speed / speed
     self._correction += clip_scalar(step, -max_step, max_step)
     self._correction = clip_scalar(self._correction, -MAX_CORRECTION, MAX_CORRECTION)

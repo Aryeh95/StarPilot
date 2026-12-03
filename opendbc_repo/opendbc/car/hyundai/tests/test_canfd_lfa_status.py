@@ -1150,3 +1150,94 @@ def test_ev6_controller_owns_the_check_hda_popup():
   import inspect
   from opendbc.car.hyundai import carcontroller
   assert "owned_popups=(3, 4) if self.CP.carFingerprint == CAR.KIA_EV6 else (3,)" in inspect.getsource(carcontroller)
+
+
+def _ev6_drive(car, ticks, *, lat, eps_on, cam_fault, mdps_missing=lambda tick: False, cam_request=lambda tick: False):
+  """10 ms ticks of an engaged drive; returns (camera LFA owned, popup 4 cleared) per tick."""
+  cp = params(car)
+  ci = CarInterface(cp)
+  ci.update([])
+  packer = CANPacker(DBC[car][Bus.pt])
+  bus = ci.CC.CAN
+  result = []
+  for tick in range(ticks):
+    clock_value = 50_000_000_000 + tick * 10_000_000
+    time.clock_gettime_ns = lambda _, v=clock_value: v
+    command = structs.CarControl.new_message(enabled=True, latActive=lat(tick))
+    command.actuators.torque = .2 if lat(tick) else 0.
+    stock = template(packer, bus.CAM, tick % 256, warning=15 if cam_fault(tick) else 0)
+    if cam_request(tick):  # the camera's own lane centering requesting the EPS (ActToiSta)
+      data = bytearray(stock[1])
+      data[6] = (data[6] & ~0x30) | 0x10
+      data[:2] = hkg_can_fd_checksum(0x12A, None, data).to_bytes(2, 'little')
+      stock = (stock[0], bytes(data), stock[2])
+    frames = [p for p in physical_frames(ci, packer, tick, stock) if not (p[0] == 0xEA and p[2] == bus.ECAN)]
+    if not mdps_missing(tick):
+      frames.append(packer.make_can_msg('MDPS', bus.ECAN, {'COUNTER': tick % 256, 'MDPS_LkaToiActvSta': int(eps_on(tick))}))
+    if tick % 5 == 0:
+      _, body, _ = cluster(packer, bus.CAM, tick // 5)
+      b = bytearray(body)
+      b[4] = (b[4] & 0xF8) | (4 if cam_fault(tick) else 0)
+      b[:2] = hkg_can_fd_checksum(0x1E0, None, b).to_bytes(2, 'little')
+      frames.append((0x1E0, bytes(b), bus.CAM))
+    ci.update([(clock_value, frames)])
+    _, packets = ci.apply(command.as_reader(), clock_value)
+    lfa = [d for a, d, b in packets if a == 0x12A and b == bus.ECAN]
+    popup = [d[4] & 7 for a, d, b in packets if a == 0x1E0 and b == bus.ECAN]
+    owned = bool(lfa) and ((lfa[0][4] >> 6) | ((lfa[0][5] & 1) << 2)) != 4 and lfa[0][7] >> 4 != 15
+    result.append((owned, popup[0] == 0 if popup else None))
+  return result
+
+
+@pytest.mark.parametrize('car,delay_ticks,expected', ((CAR.KIA_EV6, 11, True), (CAR.KIA_EV6, 30, True), (CAR.KIA_EV6, 45, False),
+                                                       (CAR.KIA_NIRO_EV_2ND_GEN, 11, True), (CAR.KIA_NIRO_EV_2ND_GEN, 30, False)))
+def test_ev6_handover_window_allows_a_slower_camera(car, delay_ticks, expected, monkeypatch):
+  monkeypatch.setattr(time, 'CLOCK_BOOTTIME', getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC), raising=False)
+  monkeypatch.setattr(time, 'clock_gettime_ns', time.clock_gettime_ns)
+  # steering requested at tick 2, EPS active at tick 4, camera faults delay_ticks * 10 ms later
+  result = _ev6_drive(car, 120, lat=lambda t: t >= 2, eps_on=lambda t: t >= 4, cam_fault=lambda t: t >= 4 + delay_ticks)
+  assert all(owned == expected for owned, _ in result[4 + delay_ticks + 2:])
+  if car == CAR.KIA_EV6:
+    assert all(cleared == expected for _, cleared in result[4 + delay_ticks + 10:] if cleared is not None)
+
+
+@pytest.mark.parametrize('car', (CAR.KIA_EV6, CAR.KIA_NIRO_EV_2ND_GEN))
+@pytest.mark.parametrize('interruption', ('glitch', 'pause'))
+def test_ev6_handover_survives_an_interruption_while_the_camera_holds_the_fault(car, interruption, monkeypatch):
+  monkeypatch.setattr(time, 'CLOCK_BOOTTIME', getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC), raising=False)
+  monkeypatch.setattr(time, 'clock_gettime_ns', time.clock_gettime_ns)
+  paused = (lambda t: 100 <= t < 400) if interruption == 'pause' else (lambda t: False)
+  result = _ev6_drive(car, 600, lat=lambda t: t >= 2 and not paused(t), eps_on=lambda t: t >= 4 and not paused(t - 2),
+                      cam_fault=lambda t: t >= 15,
+                      mdps_missing=(lambda t: 100 <= t < 108) if interruption == 'glitch' else (lambda t: False))
+  assert all(owned for owned, _ in result[20:100])  # qualified handover
+  after = result[420:]
+  assert all(owned == (car == CAR.KIA_EV6) for owned, _ in after)
+  if car == CAR.KIA_EV6:
+    assert all(cleared for _, cleared in after if cleared is not None)
+
+
+def test_ev6_new_camera_fault_without_a_handover_is_still_shown(monkeypatch):
+  monkeypatch.setattr(time, 'CLOCK_BOOTTIME', getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC), raising=False)
+  monkeypatch.setattr(time, 'clock_gettime_ns', time.clock_gettime_ns)
+  # the camera recovers mid-drive and faults again 2 s later, while openpilot steers throughout
+  result = _ev6_drive(CAR.KIA_EV6, 500, lat=lambda t: t >= 2, eps_on=lambda t: t >= 4,
+                      cam_fault=lambda t: 15 <= t < 200 or t >= 400)
+  assert all(owned for owned, _ in result[20:200])
+  assert not any(owned for owned, _ in result[402:])
+  assert not any(cleared for _, cleared in result[410:] if cleared is not None)
+
+
+@pytest.mark.parametrize('car,fault_after_release,expected', ((CAR.KIA_EV6, 15, True), (CAR.KIA_EV6, 100, False),
+                                                              (CAR.KIA_NIRO_EV_2ND_GEN, 15, False)))
+def test_ev6_camera_release_while_openpilot_steers_is_a_handover(car, fault_after_release, expected, monkeypatch):
+  monkeypatch.setattr(time, 'CLOCK_BOOTTIME', getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC), raising=False)
+  monkeypatch.setattr(time, 'clock_gettime_ns', time.clock_gettime_ns)
+  # the camera's own lane centering runs alongside openpilot, lets go at tick 300 (lines lost), then sees the EPS
+  # still active and faults; a fault long after the release is not attributed to it
+  start = 300 + fault_after_release
+  result = _ev6_drive(car, start + 150, lat=lambda t: t >= 2, eps_on=lambda t: t >= 4, cam_request=lambda t: t < 300,
+                      cam_fault=lambda t: t >= start)
+  assert all(owned == expected for owned, _ in result[start + 2:])
+  if car == CAR.KIA_EV6:
+    assert all(cleared == expected for _, cleared in result[start + 10:] if cleared is not None)

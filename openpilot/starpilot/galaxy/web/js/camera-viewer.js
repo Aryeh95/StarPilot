@@ -1,13 +1,19 @@
 import { GxNotice } from "./notice.js"
 import { GxState } from "./state.js"
 import { recordingUrl } from "./recording-data.js"
+import { SegmentTelemetry } from "./segment-telemetry.js"
+
+const TELEMETRY_KEY = "galaxy.footage.telemetry"
+function telemetryPreference() {
+  try { return localStorage.getItem(TELEMETRY_KEY) !== "0" } catch { return true }
+}
 
 export const CameraViewer = {
-  components: { GxNotice, GxState },
+  components: { GxNotice, GxState, SegmentTelemetry },
   props: { segment: { type: Object, required: true }, camera: { type: String, required: true },
-    unauthorized: { type: Function, required: true } },
+    unauthorized: { type: Function, required: true }, routeId: { type: String, default: null } },
   emits: ["ended"],
-  data: () => ({ generation: 0, error: "", hidden: globalThis.document?.hidden === true, pendingSeek: null }),
+  data: () => ({ generation: 0, error: "", hidden: globalThis.document?.hidden === true, pendingSeek: null, telemetryOpen: telemetryPreference() }),
   computed: { url() { return !this.hidden && this.segment.files[this.camera] ? recordingUrl(this.segment.segmentName, this.camera) : null } },
   watch: { url() { this.retire() } },
   mounted() {
@@ -16,6 +22,11 @@ export const CameraViewer = {
   },
   beforeUnmount() { document.removeEventListener("visibilitychange", this.visibility); this.retire() },
   methods: {
+    videoElement() { return this.$refs.video || null },
+    toggleTelemetry(event) {
+      this.telemetryOpen = event.currentTarget.open
+      try { localStorage.setItem(TELEMETRY_KEY, this.telemetryOpen ? "1" : "0") } catch { /* a remembered choice only */ }
+    },
     pause() { this.$refs.video?.pause() },
     seekTo(seconds) {
       if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return
@@ -66,5 +77,9 @@ export const CameraViewer = {
     <video v-if="url" :key="generation" ref="video" :data-player-generation="generation" controls playsinline autoplay preload="metadata" :src="url" aria-label="Recorded camera footage" @loadedmetadata="applyPendingSeek($event)" @error="videoError($event)" @ended="$emit('ended')"></video>
     <GxState v-else class="gx-route-workspace__empty">{{ hidden ? 'Playback paused while Galaxy is in the background.' : 'This camera is not saved for this segment. Choose another camera or segment.' }}</GxState>
     <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>
+    <details v-if="url && routeId && (segment.files.qlog || segment.files.rlog)" class="gx-route-workspace__telemetry" :open="telemetryOpen" @toggle="toggleTelemetry($event)">
+      <summary>Driving data</summary>
+      <SegmentTelemetry v-if="telemetryOpen" :route-id="routeId" :segment="segment" :camera="camera" :video="videoElement" :unauthorized="unauthorized" @seek="seekTo($event)" />
+    </details>
   </div>`,
 }

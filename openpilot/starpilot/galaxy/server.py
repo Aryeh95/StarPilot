@@ -95,6 +95,7 @@ def forget_app_keys(address):
 
 def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashes=None, software=None, maps=None, models=None, settings=None,
                 plots=None, map_operations=None, recordings=None, recording_media=None, segment_summary=None, route_trace=None,
+                segment_telemetry=None,
                 sentry_events=None, notifications=None, training_results=None, bluetooth=None, vehicle_selection=None,
                 model_manager=None, layouts=None, favorites=None,
                 sounds=None, software_operations=None, drive_stats=None, layout_preview_socket=None, controllers_socket=None,
@@ -205,6 +206,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   summary_lock = threading.Lock()
   trace_source = route_trace
   trace_lock = threading.Lock()
+  telemetry_source = segment_telemetry
+  telemetry_lock = threading.Lock()
   motion_events = sentry_events if sentry_events is not None else SentryEvents()
   sentry_events_lock = threading.Lock()
   simulation_busy = threading.Event()
@@ -549,6 +552,15 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         # decode only parked offroad, like the other log readers; traces already read are served any time
         trace_source = RouteTrace(history.root, decode_allowed=cloud_allowed)
     return trace_source
+
+  def local_telemetry():
+    nonlocal telemetry_source
+    with telemetry_lock:
+      if telemetry_source is None:
+        from openpilot.starpilot.galaxy.segment_telemetry import SegmentTelemetry
+        # like the route map: logs are decoded parked offroad, segments already read are served any time
+        telemetry_source = SegmentTelemetry(history.root, decode_allowed=cloud_allowed)
+    return telemetry_source
 
   def local_summary():
     nonlocal summary_source
@@ -1517,6 +1529,38 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         except (CatalogError, DriveHistoryUnavailable, RouteTraceUnavailable) as error:
           if self.require_session():
             self.json(409, {'error': str(error) or 'Route GPS is unavailable'})
+        else:
+          if self.require_session():
+            self.json(200, result)
+      elif path == '/api/recordings/segment-telemetry':
+        if not self.require_session():
+          return
+        from openpilot.starpilot.galaxy.segment_telemetry import SegmentTelemetryUnavailable, SegmentTelemetryWaiting
+        try:
+          query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=3)
+          if set(query) != {'routeId', 'segment', 'camera'} or any(len(values) != 1 for values in query.values()) or \
+             not query['segment'][0].isdigit() or len(query['segment'][0]) > 6:
+            raise ValueError('Choose one segment')
+          detail = history.detail(query['routeId'][0])
+          number = int(query['segment'][0])
+          segment = next((item for item in detail['segments'] if item.get('number') == number), None)
+          if segment is None:
+            raise ValueError('Choose one segment')
+          result = local_telemetry().telemetry(segment, query['camera'][0])
+          try:
+            from openpilot.common.params import Params
+            result['isMetric'] = Params().get_bool('IsMetric')
+          except Exception:
+            result['isMetric'] = False
+        except ValueError:
+          if self.require_session():
+            self.json(400, {'error': 'Invalid segment selection'})
+        except SegmentTelemetryWaiting as error:
+          if self.require_session():
+            self.json(409, {'error': str(error), 'waitingForParked': True})
+        except (CatalogError, DriveHistoryUnavailable, SegmentTelemetryUnavailable) as error:
+          if self.require_session():
+            self.json(409, {'error': str(error) or 'Driving data is unavailable'})
         else:
           if self.require_session():
             self.json(200, result)

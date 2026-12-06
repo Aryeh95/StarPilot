@@ -240,7 +240,7 @@ export const RouteWorkspace = {
         </div>
         <template v-if="segment">
           <GxState v-if="viewMode === 'footage' && !cameras.length" class="gx-route-workspace__empty">This route contains logs only. Download or inspect them below.</GxState>
-          <CameraViewer v-else-if="viewMode === 'footage'" ref="footage" :segment="segment" :camera="camera" :unauthorized="unauthorized" @ended="nextFootage" />
+          <CameraViewer v-else-if="viewMode === 'footage'" ref="footage" :segment="segment" :camera="camera" :route-id="routeId" :unauthorized="unauthorized" @ended="nextFootage" />
           <ReplayViewer v-else-if="replayMounted && !exports.running" ref="replay" :client-id="exports.clientId" :route-id="routeId" :start-segment="segment.number" :unauthorized="unauthorized" @segment="chooseSegment" @busy="replayBusy=$event" />
           <GxState v-else class="gx-route-workspace__empty">{{ exports.running ? 'Replay is rendering an export. You can watch camera footage while it finishes.' : !replayable ? 'This segment needs saved driving logs and road video for replay. Choose another segment.' : 'Replay is stopped.' }}<button v-if="!exports.running && replayable" class="gx-btn gx-btn--tonal" @click="replayMounted=true">Play replay</button></GxState>
           <div v-if="viewMode === 'replay' || cameras.length" class="gx-route-workspace__downloads">

@@ -16,7 +16,7 @@ import time
 from openpilot.starpilot.flm.local_logs import DIR_FLAGS, FILE_FLAGS, MAX_COMPRESSED_BYTES, LocalLogUnavailable
 from openpilot.starpilot.flm.log_decode import LogDecodeCancelled, LogDecodeError, decode_segment
 from openpilot.starpilot.galaxy.lateral_stats import ControlSamples, aol_statistics
-from openpilot.starpilot.galaxy.gps_trace import resolve_segments, segment_scan
+from openpilot.starpilot.galaxy.gps_trace import resolve_segments, segment_scan, wall_offset_ns
 from openpilot.starpilot.galaxy.drive_history import MAX_ROOT_ENTRIES, MAX_SEGMENT_ENTRIES, MAX_STATS_SEGMENTS_PER_ROUTE, SEGMENT_NAME
 from openpilot.starpilot.models.catalog import model_entries
 from openpilot.starpilot.models.receipt import logged_model_load
@@ -29,7 +29,8 @@ MAX_SPEED_MPS = 70.0
 # Route bytes are processed one bounded segment at a time, never concatenated.
 # Admit long recordings above the old 256 MiB cap without unbounded offroad work.
 MAX_ROUTE_COMPRESSED_BYTES = 1024 * 1024 * 1024
-ANALYSIS_VERSION = 12  # 9: top speed; 10: saved GPS trace; 11: moving time; 12: trace events, endpoints & gap fix
+ANALYSIS_VERSION = 13  # 9: top speed; 10: saved GPS trace; 11: moving time; 12: trace events, endpoints & gap fix;
+                       # 13: trace times into each segment and in GPS clock time, per-kind event limits
 TOP_SPEED_HOLD_S = 1.0
 MOVING_MPS = 0.5  # ~1 mph: slower is sitting still (parked, on a lift, waiting), not driving
 MAX_MODEL_METADATA_SECONDS = 4.0
@@ -590,6 +591,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
     if trace_points:
       result['tracePoints'] = trace_points
       result['traceEvents'] = trace_events
+      result['traceWallOffsetNs'] = wall_offset_ns(trace_scans)
       result['analyzedSegments'] = list(names[:len(trace_scans)])
       end_lat = round(trace_points[-1][1], 5) if result['complete'] else None
       end_lon = round(trace_points[-1][2], 5) if result['complete'] else None

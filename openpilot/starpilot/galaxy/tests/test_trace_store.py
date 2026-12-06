@@ -1,7 +1,9 @@
 """Saved route-map traces: freshness against the logs they came from, pruning, and the drive-stats flow."""
 
+import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import time
 import unittest
@@ -127,6 +129,19 @@ class DriveStatsTraceTest(unittest.TestCase):
     metrics = owner.recording_metrics([ROUTE])[ROUTE]
     self.assertEqual(metrics['model'], 'Firehose')
     self.assertEqual(owner.recording_endpoints([ROUTE])[ROUTE], [41.1, -74.1, 41.1118, -74.1])
+
+  def test_deleting_a_drive_forgets_where_it_went_but_keeps_its_totals(self):
+    def with_trace(root, selected, permitted):
+      return {**analyzed(root, selected, permitted), 'segmentCount': 2, 'tracePoints': POINTS,
+              'endpoints': [41.1, -74.1, 41.1118, -74.1]}
+    owner = self.run_scan(with_trace)
+    totals = {key: value for key, value in owner._records[ROUTE].items() if key != 'endpoints'}
+    for segment in self.root.iterdir():
+      shutil.rmtree(segment)
+    owner._forget_deleted_endpoints()
+    self.assertNotIn(ROUTE, owner.recording_endpoints([ROUTE]))
+    self.assertEqual(owner._records[ROUTE], totals)
+    self.assertNotIn('endpoints', json.loads(self.store.read_text())['routes'][ROUTE])
 
   def test_incomplete_analysis_does_not_save_partial_trace_as_complete(self):
     def cancelled(root, selected, permitted):

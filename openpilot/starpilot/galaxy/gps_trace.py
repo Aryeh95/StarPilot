@@ -20,6 +20,11 @@ STATE_STARTUP_SLACK_NS = 250_000_000
 EVENT_WINDOW_NS = 5_000_000_000
 EVENT_COOLDOWN_NS = 5_000_000_000
 MAX_EVENTS = 64
+# per kind, adding up to MAX_EVENTS: a Hyundai raises a takeover on every steering nudge, which must not crowd out the rest
+EVENT_LIMITS = {'fcw': 24, 'bookmark': 16, 'takeover': 12, 'attention': 12}
+MIN_WALL_MS = 946_684_800_000  # a GPS time before 2000 is not a real fix time
+# steady control-rate services mark a segment's start; initData repeats the logger's first timestamp in every segment
+START_KINDS = frozenset(('carControl', 'selfdriveState', 'carState'))
 PLACE_RADIUS_M = 200.0
 GPS_SOURCES = ('gpsLocation', 'gpsLocationExternal')
 EVENT_KINDS = {
@@ -50,13 +55,18 @@ def segment_scan(events) -> dict:
   startup_steering: bool | None = None
   by_source: dict[str, list] = {'gpsLocation': [], 'gpsLocationExternal': []}
   event_frames: list[tuple[int, frozenset[str]]] = []
+  start_ns: int | None = None
+  wall_offset_ns: dict[str, int] = {}
   for event in events:
+    stamp = int(event.logMonoTime)
+    kind = event.which()
+    if stamp > 0 and kind in START_KINDS:
+      # the segment's start: footage and logs begin together, so offsets into the video count from here
+      start_ns = stamp if start_ns is None else min(start_ns, stamp)
     if not getattr(event, 'valid', True):
       continue
-    stamp = int(event.logMonoTime)
     if stamp < 0:
       continue
-    kind = event.which()
     if kind == 'selfdriveState':
       enabled = bool(event.selfdriveState.enabled)
       if first_state_ns is None:
@@ -86,6 +96,9 @@ def segment_scan(events) -> dict:
       if math.isfinite(accuracy) and accuracy > MAX_ACCURACY_M:
         continue
       speed = float(fix.speed)
+      wall_ms = int(fix.unixTimestampMillis)
+      if kind not in wall_offset_ns and wall_ms >= MIN_WALL_MS:
+        wall_offset_ns[kind] = wall_ms * 1_000_000 - stamp
       by_source[kind].append((stamp, latitude, longitude, speed if math.isfinite(speed) and speed >= 0 else None,
                               enabled, steering))
   return {
@@ -97,18 +110,38 @@ def segment_scan(events) -> dict:
     'endEnabled': enabled,
     'endSteering': steering,
     'events': event_frames,
+    'startNs': start_ns,
+    'wallOffsetNs': wall_offset_ns,
   }
+
+
+def _route_source(scans) -> str:
+  return max(GPS_SOURCES, key=lambda key: sum(len(scan[key]) for _, scan in scans if scan is not None))
+
+
+def wall_offset_ns(scans) -> int | None:
+  """GPS clock minus logMonoTime for the receiver the route uses, from its first fix with a real time."""
+  source = _route_source(scans)
+  for _, scan in scans:
+    if scan is not None and (scan.get('wallOffsetNs') or {}).get(source) is not None:
+      return scan['wallOffsetNs'][source]
+  return None
+
+
+def _segment_offset(stamp: int, start_ns: int | None) -> float | None:
+  return round(max(0, stamp - start_ns) / 1e9, 1) if start_ns is not None else None
 
 
 def resolve_segments(scans: list[tuple[int | None, dict | None]]) -> tuple[list[tuple], list[tuple]]:
   """Combine per-segment scans using one GPS receiver for the whole route, carrying state across contiguous segments."""
-  source = max(GPS_SOURCES, key=lambda key: sum(len(scan[key]) for _, scan in scans if scan is not None))
+  source = _route_source(scans)
   points: list[tuple] = []
   raw_events: list[tuple[int, str, int | None]] = []
   carry_enabled: bool | None = None
   carry_steering: bool | None = None
   active_events: frozenset[str] = frozenset()
   last_event_ns: dict[str, int] = {}
+  kind_counts: dict[str, int] = {}
   previous_number: int | None = None
   for number, scan in scans:
     contiguous = (scan is not None and previous_number is not None and type(number) is int and number == previous_number + 1)
@@ -129,15 +162,18 @@ def resolve_segments(scans: list[tuple[int | None, dict | None]]) -> tuple[list[
           en = scan['startupEnabled']
         if st is None and scan['startupSteering'] is not None:
           st = scan['startupSteering']
-      points.append((stamp, latitude, longitude, speed, _state_code(bool(en), bool(st)), number))
+      points.append((stamp, latitude, longitude, speed, _state_code(bool(en), bool(st)), number,
+                     _segment_offset(stamp, scan.get('startNs'))))
     if scan['endEnabled'] is not None:
       carry_enabled = scan['endEnabled']
     if scan['endSteering'] is not None:
       carry_steering = scan['endSteering']
     for stamp, mapped in scan['events']:
       for kind_key in sorted(mapped - active_events):
-        if len(raw_events) < MAX_EVENTS and (kind_key not in last_event_ns or stamp - last_event_ns[kind_key] >= EVENT_COOLDOWN_NS):
-          raw_events.append((stamp, kind_key, number))
+        if kind_counts.get(kind_key, 0) < EVENT_LIMITS.get(kind_key, 0) and \
+           (kind_key not in last_event_ns or stamp - last_event_ns[kind_key] >= EVENT_COOLDOWN_NS):
+          raw_events.append((stamp, kind_key, number, _segment_offset(stamp, scan.get('startNs'))))
+          kind_counts[kind_key] = kind_counts.get(kind_key, 0) + 1
           last_event_ns[kind_key] = stamp
       active_events = mapped
 
@@ -146,7 +182,7 @@ def resolve_segments(scans: list[tuple[int | None, dict | None]]) -> tuple[list[
   ordered_points = sorted(points, key=lambda item: item[0])
   stamps = [item[0] for item in ordered_points]
   paired_events: list[tuple] = []
-  for stamp, kind_key, number in raw_events:
+  for stamp, kind_key, number, offset in raw_events:
     idx = bisect_left(stamps, stamp)
     candidates = []
     if idx < len(ordered_points):
@@ -155,7 +191,7 @@ def resolve_segments(scans: list[tuple[int | None, dict | None]]) -> tuple[list[
       candidates.append(ordered_points[idx - 1])
     nearest = min(candidates, key=lambda item: abs(item[0] - stamp))
     if abs(nearest[0] - stamp) <= EVENT_WINDOW_NS:
-      paired_events.append((stamp, nearest[1], nearest[2], kind_key, number if number is not None else nearest[5]))
+      paired_events.append((stamp, nearest[1], nearest[2], kind_key, number if number is not None else nearest[5], offset))
   return points, paired_events
 
 
@@ -226,22 +262,29 @@ def thin(points: list[tuple]) -> tuple[list[tuple], list[int]]:
   return kept, breaks
 
 
-def encode(points: list[tuple], events: list[tuple] | tuple = ()) -> dict:
-  """(logMonoTime ns, latitude, longitude, speed, state, segment number) tuples, any order, to the map's JSON."""
+def encode(points: list[tuple], events: list[tuple] | tuple = (), wall_offset_ns: int | None = None) -> dict:
+  """(logMonoTime ns, latitude, longitude, speed, state, segment number[, seconds into the segment]) tuples, any order,
+  to the map's JSON. With wall_offset_ns (GPS clock minus logMonoTime) the trace also carries its first point's real time."""
   kept, breaks = thin(sorted(points, key=lambda point: point[0]))
   start = kept[0][0] if kept else 0
   encoded_events = []
   if kept and events:
-    for stamp, lat, lon, kind_key, seg in sorted(events, key=lambda item: item[0])[:MAX_EVENTS]:
-      encoded_events.append([round(lat, 6), round(lon, 6), round(max(0.0, (stamp - start) / 1e9), 1), kind_key, seg])
-  return {
-    # [latitude, longitude, seconds from the first fix, speed m/s or null, state, segment number]
+    for event in sorted(events, key=lambda item: item[0])[:MAX_EVENTS]:
+      stamp, lat, lon, kind_key, seg = event[:5]
+      offset = event[5] if len(event) > 5 else None
+      encoded_events.append([round(lat, 6), round(lon, 6), round(max(0.0, (stamp - start) / 1e9), 1), kind_key, seg, offset])
+  result = {
+    # [latitude, longitude, seconds from the first fix, speed m/s or null, state, segment number, seconds into that segment]
     'points': [[round(p[1], 6), round(p[2], 6), round((p[0] - start) / 1e9, 1),
-                None if p[3] is None else round(p[3], 1), p[4], p[5]] for p in kept],
+                None if p[3] is None else round(p[3], 1), p[4], p[5], p[6] if len(p) > 6 else None] for p in kept],
     'breaks': breaks,
+    # [latitude, longitude, seconds from the first fix, kind, segment number, seconds into that segment]
     'events': encoded_events,
     'states': {'manual': STATE_MANUAL, 'engaged': STATE_ENGAGED, 'steering': STATE_STEERING},
   }
+  if kept and wall_offset_ns is not None:
+    result['startWallMs'] = (start + wall_offset_ns) // 1_000_000
+  return result
 
 
 def place_label(endpoints, favorites, *, radius_m: float = PLACE_RADIUS_M) -> str | None:

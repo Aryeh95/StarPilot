@@ -18,7 +18,7 @@ from openpilot.starpilot.flm.log_decode import LogDecodeError, decode_segment
 from openpilot.starpilot.galaxy.drive_analysis import _closed_source, _Incomplete
 from openpilot.starpilot.galaxy.gps_trace import (MAX_POINTS, STATE_ENGAGED, STATE_MANUAL, STATE_STEERING,  # noqa: F401
                                                   TRACE_VERSION, encode, resolve_segments, segment_points,
-                                                  segment_scan, thin)  # re-exported for callers
+                                                  segment_scan, thin, wall_offset_ns)  # re-exported for callers
 
 MAX_SEGMENTS = 512
 CACHE_SEGMENTS = 2048
@@ -98,7 +98,7 @@ class RouteTrace:
       scans.append((number, found))
     points, events = resolve_segments(scans)
     return {
-      'schemaVersion': TRACE_VERSION, 'routeId': route_id, **encode(points, events), 'source': 'live',
+      'schemaVersion': TRACE_VERSION, 'routeId': route_id, **encode(points, events, wall_offset_ns(scans)), 'source': 'live',
       'segments': len(segments), 'pending': pending, 'unavailable': unavailable,
       'complete': pending == 0,
       'waitingForParked': pending > 0 and not may_decode,

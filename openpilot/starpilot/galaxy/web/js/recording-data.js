@@ -121,6 +121,8 @@ export function routeStatsLabel(stats, metric) {
   if (finite(stats.aolPercent) && stats.aolPercent >= 0.5 && stats.aolPercent <= 100) parts.push(`${Math.round(stats.aolPercent)}% steering only`)
   const avgMps = moving !== null ? stats.distanceMeters / moving : 0
   if (moving !== null) parts.push(`avg ${speed(avgMps)}`)
+  // top is the highest speed held for a full second; on a short drive whose speed swings within each second that can
+  // sit just under the average, though the instantaneous peak never does, so it is shown as at least the average
   if (finite(stats.maxSpeedMps) && stats.maxSpeedMps <= 100) parts.push(`top ${speed(Math.max(stats.maxSpeedMps, avgMps))}`)
   return parts.join(" · ")
 }

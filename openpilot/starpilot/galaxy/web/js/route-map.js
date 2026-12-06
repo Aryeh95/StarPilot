@@ -3,7 +3,7 @@ import { GxNotice } from "./notice.js"
 import { RasterMap, metersPerPixelInverse } from "./navigation-map.js"
 import { requestJson } from "./startup.js"
 import { TRACE_STATES, EVENT_TYPES, traceUrl, validTrace, traceRuns, speedBands, speedRuns, peakSpeedIndex,
-  segmentSliceRuns, segmentOffsetSeconds, toLocation, nearestPoint, formatElapsed, formatSpeed,
+  segmentSliceRuns, momentOffset, toLocation, nearestPoint, formatElapsed, formatSpeed,
   traceDistance, buildGpx } from "./route-trace.js"
 
 const POLL_MS = 1200      // while the device reads more of the route
@@ -175,11 +175,12 @@ export const RouteMap = {
     canShowSegment(seg) {
       return seg !== null && seg !== undefined && (!Array.isArray(this.availableSegments) || this.availableSegments.includes(seg))
     },
-    pointOffset(seg, elapsedSeconds) {
-      return segmentOffsetSeconds(this.trace?.points, seg, elapsedSeconds)
+    // seconds into the item's segment footage: points carry [segment, offset] at 5, 6; events at 4, 5
+    pointOffset(item, segmentIndex = 5) {
+      return momentOffset(item, segmentIndex, this.trace?.points)
     },
-    jumpTo(seg, elapsedSeconds) {
-      const offset = this.pointOffset(seg, elapsedSeconds)
+    jumpTo(item, segmentIndex = 5) {
+      const seg = item[segmentIndex], offset = this.pointOffset(item, segmentIndex)
       if (offset !== null) this.$emit("seek", { segment: seg, seconds: offset })
       this.$emit("segment", seg)
     },
@@ -246,11 +247,11 @@ export const RouteMap = {
       </div>
       <div v-if="activeEvent" class="gx-route-map__point" role="status">
         <span><strong>{{ eventLabel(activeEvent[3]) }}</strong> at {{ elapsed(activeEvent[2]) }} into the drive</span>
-        <button v-if="canShowSegment(activeEvent[4])" type="button" class="gx-btn gx-btn--tonal" @click="jumpTo(activeEvent[4], activeEvent[2])">Show segment {{ activeEvent[4] }}<template v-if="pointOffset(activeEvent[4], activeEvent[2]) !== null"> · {{ elapsed(pointOffset(activeEvent[4], activeEvent[2])) }}</template></button>
+        <button v-if="canShowSegment(activeEvent[4])" type="button" class="gx-btn gx-btn--tonal" @click="jumpTo(activeEvent, 4)">Show segment {{ activeEvent[4] }}<template v-if="pointOffset(activeEvent, 4) !== null"> · {{ elapsed(pointOffset(activeEvent, 4)) }}</template></button>
       </div>
       <div v-else-if="point" class="gx-route-map__point" role="status">
         <span><strong>{{ elapsed(point[2]) }}</strong> into the drive · {{ speed(point) }} · {{ states.find(item => item.state === point[4])?.label || '' }}</span>
-        <button v-if="canShowSegment(point[5])" type="button" class="gx-btn gx-btn--tonal" @click="jumpTo(point[5], point[2])">Show segment {{ point[5] }}<template v-if="pointOffset(point[5], point[2]) !== null"> · {{ elapsed(pointOffset(point[5], point[2])) }}</template></button>
+        <button v-if="canShowSegment(point[5])" type="button" class="gx-btn gx-btn--tonal" @click="jumpTo(point, 5)">Show segment {{ point[5] }}<template v-if="pointOffset(point, 5) !== null"> · {{ elapsed(pointOffset(point, 5)) }}</template></button>
       </div>
       <p v-else class="gx-note">Tap the line or an event pin to see the time and speed there.</p>
     </template>

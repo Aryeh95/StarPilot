@@ -10,8 +10,8 @@ import unittest
 import zstandard as zstd
 
 from openpilot.cereal import messaging
-from openpilot.starpilot.galaxy import route_trace
-from openpilot.starpilot.galaxy.gps_trace import encode, place_label, resolve_segments, segment_scan
+from openpilot.starpilot.galaxy import gps_trace, route_trace
+from openpilot.starpilot.galaxy.gps_trace import place_label, resolve_segments, segment_scan
 from openpilot.starpilot.galaxy.route_trace import (STATE_ENGAGED, STATE_MANUAL, STATE_STEERING, RouteTrace,
                                                     RouteTraceUnavailable, segment_points, thin)
 
@@ -345,3 +345,49 @@ class SavedTraceHttpTest(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+class SegmentTimingAndLimitsTest(unittest.TestCase):
+  @staticmethod
+  def init_data(stamp):
+    event = messaging.new_message('initData', valid=True)
+    event.logMonoTime = stamp
+    return event
+
+  @staticmethod
+  def onroad(stamp, names):
+    event = messaging.new_message('onroadEvents', len(names), valid=True)
+    event.logMonoTime = stamp
+    for item, name in zip(event.onroadEvents, names, strict=True):
+      item.name = name
+    return event
+
+  def test_offsets_count_from_the_segment_start_and_wall_time_from_gps(self):
+    start = 2_000 * SECOND
+    events = [self.init_data(1 * SECOND),  # repeats the logger's first timestamp, ~33 min earlier
+              control(start, False), selfdrive(start, False)]
+    for i in range(5):
+      fix = gps(start + (20 + i) * SECOND, 41.1 + i * 1e-4, -74.1)  # GPS first fixes 20 s into the segment
+      fix.gpsLocation.unixTimestampMillis = 1_796_000_000_000 + (20 + i) * 1000
+      events.append(fix)
+    scans = [(7, segment_scan(events))]
+    points, _ = resolve_segments(scans)
+    self.assertEqual([p[6] for p in points], [20.0, 21.0, 22.0, 23.0, 24.0])
+    encoded = gps_trace.encode(points, (), gps_trace.wall_offset_ns(scans))
+    self.assertEqual(encoded['points'][0][2], 0.0)       # the trace's own clock starts at its first fix
+    self.assertEqual(encoded['points'][0][6], 20.0)      # but the footage seek is 20 s into segment 7
+    self.assertEqual(encoded['startWallMs'], 1_796_000_020_000)
+
+  def test_takeovers_cannot_crowd_out_collision_warnings(self):
+    start = 1_000 * SECOND
+    events = [control(start, True), selfdrive(start, True)]
+    for i in range(40):  # a nudge every 10 s
+      events += [self.onroad(start + i * 10 * SECOND, ['steerTempUnavailable']), self.onroad(start + (i * 10 + 1) * SECOND, [])]
+      events.append(gps(start + i * 10 * SECOND, 41.1 + i * 1e-3, -74.1))
+    events += [self.onroad(start + 401 * SECOND, ['fcw']), gps(start + 401 * SECOND, 41.2, -74.1)]
+    _, paired = resolve_segments([(0, segment_scan(events))])
+    kinds = [event[3] for event in paired]
+    self.assertEqual(kinds.count('takeover'), gps_trace.EVENT_LIMITS['takeover'])
+    self.assertIn('fcw', kinds)
+    self.assertEqual(sum(gps_trace.EVENT_LIMITS.values()), gps_trace.MAX_EVENTS)
+    self.assertTrue(all(event[5] is not None for event in paired))

@@ -52,6 +52,18 @@ def current_identity(root: Path, segment_names) -> dict[str, list[int]]:
   return identity
 
 
+def present_routes(root: Path) -> set[str] | None:
+  """Route directory prefixes ('_' for '|') that still have a segment directory, or None if the folder can't be read."""
+  try:
+    return {matched.group('route') for entry in os.scandir(root) if (matched := SEGMENT_NAME.fullmatch(entry.name)) is not None}
+  except OSError:
+    return None
+
+
+def route_present(route_id: str, present: set[str]) -> bool:
+  return type(route_id) is str and route_id.replace('|', '_') in present
+
+
 class TraceStore:
   def __init__(self, directory: Path):
     self.directory = Path(directory)
@@ -115,11 +127,12 @@ class TraceStore:
 
   def prune(self, root: Path) -> int:
     """Delete traces of routes that have no segment directories left. Returns how many were removed."""
+    present = present_routes(root)
     try:
-      present = {matched.group('route') for entry in os.scandir(root)
-                 if (matched := SEGMENT_NAME.fullmatch(entry.name)) is not None}
       saved = [entry.name for entry in os.scandir(self.directory) if entry.name.endswith(SUFFIX)]
     except OSError:
+      return 0
+    if present is None:
       return 0
     removed = 0
     with self.lock:

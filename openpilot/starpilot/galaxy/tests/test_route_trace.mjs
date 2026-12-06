@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { TRACE_STATES, EVENT_TYPES, traceUrl, validTrace, traceRuns, speedRuns, peakSpeedIndex,
-  segmentSliceRuns, segmentOffsetSeconds, nearestPoint, formatElapsed, formatSpeed, traceDistance, buildGpx }
+  segmentSliceRuns, segmentOffsetSeconds, momentOffset, nearestPoint, formatElapsed, formatSpeed, traceDistance, buildGpx }
   from "../web/js/route-trace.js"
 
 // [latitude, longitude, seconds, speed, state, segment]
@@ -48,6 +48,12 @@ assert.equal(speedRuns(variedSpeed, [], false).length, 3)
 assert.equal(segmentOffsetSeconds(variedSpeed, 10, 20), 20)
 assert.equal(segmentOffsetSeconds(variedSpeed, 11, 78), 18)
 assert.equal(segmentSliceRuns(variedSpeed, [], 11).length, 1)
+// seeks use the offset saved with the point or event; older traces fall back to the first fix of the segment
+assert.equal(momentOffset([41.003, -74, 60, 33, 2, 11, 47.26], 5, variedSpeed), 47.3)
+assert.equal(momentOffset([41.003, -74, 60, 33, 2, 11], 5, variedSpeed), 0)
+assert.equal(momentOffset([41.003, -74, 60, "fcw", 11, 52.0], 4, variedSpeed), 52)
+assert.equal(momentOffset([41.003, -74, 78, "fcw", 11, null], 4, variedSpeed), 18)
+assert.equal(momentOffset(null, 5, variedSpeed), null)
 
 const gpx = buildGpx({
   points: [[41, -74, 0, 12.3, 0, 0], [41.001, -74, 10, 20.5, 2, 0], [41.01, -74, 50, 18.0, 2, 1]],
@@ -58,6 +64,11 @@ assert.match(gpx, /<name>Home &amp; Work &lt;Test&gt;<\/name>/)
 assert.match(gpx, /<wpt lat="41\.001" lon="-74"><name>Bookmark<\/name><time>2023-11-14T22:13:30\.000Z<\/time><\/wpt>/)
 assert.equal(gpx.match(/<trkseg>/g)?.length, 2)
 assert.match(gpx, /<speed>20\.5<\/speed><state>steering<\/state>/)
+// GPS wall time, when the trace has it, beats the route's file-name time
+const gpsTimed = buildGpx({ points: [[41, -74, 0, 12.3, 0, 0], [41.001, -74, 10, 20.5, 2, 0]], breaks: [], events: [],
+  startWallMs: 1700000005250 }, { routeId: "00000042--abcdef1234", startTime: 1700000000, title: "x" })
+assert.match(gpsTimed, /<time>2023-11-14T22:13:25\.250Z<\/time>/)
+assert.match(gpsTimed, /<time>2023-11-14T22:13:35\.250Z<\/time>/)
 
 assert.equal(formatElapsed(0), "0:00")
 assert.equal(formatElapsed(65.4), "1:05")

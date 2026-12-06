@@ -118,6 +118,15 @@ export function segmentSliceRuns(points, breaks, segmentNumber) {
   return runs
 }
 
+// Seconds into its segment's footage for a point ([…, segment, offset] at 5, 6) or an event ([…, segment, offset] at 4, 5).
+// Traces saved before offsets were recorded fall back to an estimate from the segment's first kept point.
+export function momentOffset(item, segmentIndex, points) {
+  if (!Array.isArray(item)) return null
+  const stored = item[segmentIndex + 1]
+  if (finite(stored) && stored >= 0) return Math.round(stored * 10) / 10
+  return segmentOffsetSeconds(points, item[segmentIndex], item[2])
+}
+
 export function segmentOffsetSeconds(points, segmentNumber, elapsedSeconds) {
   if (segmentNumber === null || segmentNumber === undefined || !finite(elapsedSeconds) || !Array.isArray(points)) return null
   let first = Infinity
@@ -188,7 +197,9 @@ const xmlEscape = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(
 export function buildGpx(trace, { routeId = "", startTime = null, title = "" } = {}) {
   const points = trace?.points || []
   const gaps = new Set(trace?.breaks || [])
-  const baseEpochMs = finite(startTime) && startTime > 0 ? startTime * 1000 : null
+  // the first point's GPS time when the trace has it; the route's start otherwise (a little early: before the first fix)
+  const baseEpochMs = finite(trace?.startWallMs) && trace.startWallMs > 0 ? trace.startWallMs
+    : finite(startTime) && startTime > 0 ? startTime * 1000 : null
   const name = xmlEscape(title || routeId || "StarPilot Drive")
   const stateName = Object.fromEntries(TRACE_STATES.map(item => [item.state, item.key]))
   const eventLabel = Object.fromEntries(EVENT_TYPES.map(item => [item.kind, item.label]))

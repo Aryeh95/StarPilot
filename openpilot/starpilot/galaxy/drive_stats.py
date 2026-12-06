@@ -509,7 +509,7 @@ class DriveStatsOwner:
               analyzed_segments = [s.get('segmentName') for s in route.get('segments', [])
                                    if isinstance(s, dict) and type(s.get('segmentName')) is str]
             self._save_trace(route_id, manifest, result['tracePoints'], events=result.get('traceEvents') or (),
-                             segments=analyzed_segments)
+                             segments=analyzed_segments, wall_offset_ns=result.get('traceWallOffsetNs'))
         except Exception as error:
           with self._lock:
             self._failures[route_id] = self._failure(signature, failed, type(error).__name__)
@@ -522,6 +522,7 @@ class DriveStatsOwner:
         if not self._closed.is_set():
           self._save()
       self.traces.prune(self.root)
+      self._forget_deleted_endpoints()
     except Exception:
       with self._lock:
         self._scan_incomplete = True
@@ -606,10 +607,31 @@ class DriveStatsOwner:
       return {identifier: list(self._records[identifier]['endpoints']) for identifier in route_ids
               if identifier in self._records and self._records[identifier].get('endpoints') is not None}
 
-  def _save_trace(self, route_id: str, manifest: dict, points: list, *, events=(), segments=None) -> None:
+  def _forget_deleted_endpoints(self) -> None:
+    """A deleted drive keeps its totals but not where it started and ended."""
+    from openpilot.starpilot.galaxy.trace_store import present_routes, route_present
+    present = present_routes(self.root)
+    if present is None:
+      return
+    with self._lock:
+      forgotten = [route_id for route_id, record in self._records.items()
+                   if record.get('endpoints') is not None and not route_present(route_id, present)]
+      if not forgotten or self._closed.is_set():
+        return
+      prior = {route_id: self._records[route_id]['endpoints'] for route_id in forgotten}
+      for route_id in forgotten:
+        self._records[route_id].pop('endpoints', None)
+      try:
+        self._save()
+      except OSError:
+        for route_id, endpoints in prior.items():
+          self._records[route_id]['endpoints'] = endpoints
+
+  def _save_trace(self, route_id: str, manifest: dict, points: list, *, events=(), segments=None,
+                  wall_offset_ns: int | None = None) -> None:
     from openpilot.starpilot.galaxy.gps_trace import encode
     try:
-      self.traces.save(route_id, manifest, encode(points, events), segments=segments)
+      self.traces.save(route_id, manifest, encode(points, events, wall_offset_ns), segments=segments)
     except (OSError, ValueError, TypeError):
       pass  # the map reads the logs instead; statistics are unaffected
 

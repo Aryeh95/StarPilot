@@ -321,6 +321,30 @@ def parked_blocker(sm, params, *, stopped=False, now=None, powered_offroad=None)
   return None
 
 
+PERMISSION_REUSE_S = 0.25
+
+
+class ReusedPermission:
+  """A granted parked check stands for PERMISSION_REUSE_S; a refusal is never reused.
+
+  Route scans ask for permission once per directory entry. With a full recordings folder that was thousands of fresh
+  checks every pass, every 10 seconds, which kept a whole core busy while parked. The parked gates already accept
+  device reports up to two seconds old, so reusing a grant for a quarter second does not widen them.
+  """
+
+  def __init__(self, check, *, clock=time.monotonic, reuse_s=PERMISSION_REUSE_S):
+    self.check, self.clock, self.reuse_s = check, clock, reuse_s
+    self.granted_at = None
+
+  def __call__(self):
+    now = self.clock()
+    if self.granted_at is not None and 0 <= now - self.granted_at < self.reuse_s:
+      return True
+    allowed = self.check()
+    self.granted_at = now if allowed else None  # counted from before the check, never after
+    return allowed
+
+
 def parked_status(sm, params, *, stopped=False, now=None):
   return parked_blocker(sm, params, stopped=stopped, now=now) is None
 
@@ -486,11 +510,13 @@ def _run():
         counts['parked_interrupted_wall_ns'] = time.time_ns()
       interrupted = reason, counts
 
-    def permitted():
+    def check_parked():
       allowed = wait_for_parked(sm, params, stopped=lambda: stopped, powered_offroad=powered_offroad,
                                 recover_device_state=True, on_refusal=record_refusal)
       report.publish()
       return allowed
+
+    permitted = ReusedPermission(check_parked)
 
     def last_blocker():
       return interrupted

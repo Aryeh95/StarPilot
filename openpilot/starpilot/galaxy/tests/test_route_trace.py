@@ -230,5 +230,55 @@ class RouteTraceHttpTest(unittest.TestCase):
         server.server_close()
 
 
+class SavedTraceHttpTest(unittest.TestCase):
+  def test_saved_trace_is_served_without_reading_logs(self):
+    from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
+    from openpilot.starpilot.galaxy.drive_history import DriveHistory
+    from openpilot.starpilot.galaxy.gps_trace import encode
+    from openpilot.starpilot.galaxy.server import make_server
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      recordings = root / 'recordings'
+      write_segment(recordings, 0, drive(0, 30))
+      access = GalaxyAccessOwner(root / 'access')
+      access.configure('password123', lambda: True)
+      saved = encode([(i * SECOND, 41.2 + i * 1e-4, -74.2, 15.0, 2, 0) for i in range(20)])
+
+      class Stats:
+        def stored_trace(self, detail):
+          return saved if detail['routeId'] == ROUTE else None
+
+      class NoDecoding(RouteTrace):
+        def trace(self, route):
+          raise AssertionError('logs were read although a saved trace exists')
+
+      server = make_server(port=0, owner=access, recordings=DriveHistory(recordings), drive_stats=Stats(),
+                           route_trace=NoDecoding(recordings, decode_allowed=lambda: True))
+      worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
+      worker.start()
+      try:
+        def request(method, path, cookie=''):
+          conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=10)
+          headers = {'Cookie': cookie} if cookie else {}
+          if method == 'POST':
+            headers.update({'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{server.server_port}'})
+          try:
+            conn.request(method, path, json.dumps({'password': 'password123'}) if method == 'POST' else None, headers)
+            response = conn.getresponse()
+            return response.status, response.read(), dict(response.getheaders())
+          finally:
+            conn.close()
+        cookie = request('POST', '/api/auth/login')[2]['Set-Cookie'].split(';', 1)[0]
+        status, body, _ = request('GET', f'/api/recordings/route-trace?routeId={ROUTE}', cookie)
+        self.assertEqual(status, 200, body)
+        result = json.loads(body)
+        self.assertEqual((result['source'], result['complete'], result['routeId']), ('saved', True, ROUTE))
+        self.assertEqual(result['points'], saved['points'])
+      finally:
+        server.shutdown()
+        worker.join(2)
+        server.server_close()
+
+
 if __name__ == '__main__':
   unittest.main()

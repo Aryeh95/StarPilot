@@ -214,6 +214,8 @@ class DriveStatsOwner:
     self._cursor = 0
     self._legacy_imported = False
     self._legacy_totals = {}
+    from openpilot.starpilot.galaxy.trace_store import TraceStore
+    self.traces = TraceStore(self.store.parent / 'drive-traces')
     self._load()
     self._import_legacy()
 
@@ -487,6 +489,8 @@ class DriveStatsOwner:
               else:
                 self._failures[route_id] = prior_failure
               raise
+          if result.get('tracePoints'):
+            self._save_trace(route_id, manifest, result['tracePoints'])
         except Exception as error:
           with self._lock:
             self._failures[route_id] = self._failure(signature, failed, type(error).__name__)
@@ -498,6 +502,7 @@ class DriveStatsOwner:
       with self._lock:
         if not self._closed.is_set():
           self._save()
+      self.traces.prune(self.root)
     except Exception:
       with self._lock:
         self._scan_incomplete = True
@@ -575,6 +580,17 @@ class DriveStatsOwner:
                                                                  'engagedPercent', 'aolPercent')}
         metrics[identifier]['partial'] = bool(record.get('partial')) or not record.get('complete', True)
       return metrics
+
+  def _save_trace(self, route_id: str, manifest: dict, points: list) -> None:
+    from openpilot.starpilot.galaxy.gps_trace import encode
+    try:
+      self.traces.save(route_id, manifest, encode(points))
+    except (OSError, ValueError, TypeError):
+      pass  # the map reads the logs instead; statistics are unaffected
+
+  def stored_trace(self, route: dict) -> dict | None:
+    """The route map's saved GPS for this route, if its logs are unchanged since the analysis made it."""
+    return self.traces.load(self.root, route)
 
   def diagnostics(self) -> dict:
     """Existing worker/cache state only; no routes, locations or new instrumentation."""

@@ -1447,7 +1447,20 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=1)
           if set(query) != {'routeId'} or len(query['routeId']) != 1:
             raise ValueError('Choose one route')
-          result = local_trace().trace(history.detail(query['routeId'][0]))
+          detail = history.detail(query['routeId'][0])
+          saved = None
+          try:
+            # traces the background drive analysis already saved open at once; otherwise the logs are read now
+            saved = statistics_owner().stored_trace(detail)
+          except Exception:
+            saved = None
+          if saved is not None:
+            from openpilot.starpilot.galaxy.gps_trace import TRACE_VERSION
+            result = {'schemaVersion': TRACE_VERSION, 'routeId': detail['routeId'], **saved, 'source': 'saved',
+                      'segments': len(detail['segments']), 'pending': 0, 'unavailable': 0, 'complete': True,
+                      'waitingForParked': False}
+          else:
+            result = local_trace().trace(detail)
           try:
             from openpilot.common.params import Params
             result['isMetric'] = Params().get_bool('IsMetric')

@@ -365,6 +365,19 @@ class DriveAnalysisTest(unittest.TestCase):
     self.assertIsNone(result['aolSeconds'])
     self.assertIsNone(result['aolPercent'])
 
+  def test_gps_trace_is_collected_with_segment_numbers_from_the_same_decode(self):
+    def fix(stamp, north):
+      return event('gpsLocation', stamp, hasFix=True, latitude=41.1 + north * 1e-4, longitude=-74.1, speed=10.0,
+                   horizontalAccuracy=3.0)
+    first = [*self.sample(BASE, 10, False), fix(BASE + 1, 0), *self.sample(BASE + 500_000_000, 10, True),
+             fix(BASE + 500_000_001, 1), event('sentinel', BASE + 900_000_000, type='endOfSegment')]
+    second = [*self.sample(BASE + 1_000_000_000, 10, True), fix(BASE + 1_000_000_001, 2),
+              *self.sample(BASE + 1_500_000_000, 10, True), event('sentinel', BASE + 1_500_000_000, type='endOfRoute')]
+    route = selection(write(self.root, 0, first), write(self.root, 1, second))
+    result = analyze_route(self.root, route, permitted=lambda: True)
+    self.assertTrue(result['complete'], result)
+    self.assertEqual([(p[4], p[5]) for p in result['tracePoints']], [(0, 0), (1, 0), (1, 1)])  # state, segment
+
   def test_missing_sentinel_gap_and_noncontiguous_segments_are_incomplete(self):
     events = [*self.sample(BASE, 5, True), *self.sample(BASE + 2_000_000_000, 5, True)]
     route = selection(write(self.root, 0, events))

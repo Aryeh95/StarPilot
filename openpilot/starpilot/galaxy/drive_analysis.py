@@ -16,6 +16,7 @@ import time
 from openpilot.starpilot.flm.local_logs import DIR_FLAGS, FILE_FLAGS, MAX_COMPRESSED_BYTES, LocalLogUnavailable
 from openpilot.starpilot.flm.log_decode import LogDecodeCancelled, LogDecodeError, decode_segment
 from openpilot.starpilot.galaxy.lateral_stats import ControlSamples, aol_statistics
+from openpilot.starpilot.galaxy.gps_trace import segment_points
 from openpilot.starpilot.galaxy.drive_history import MAX_ROOT_ENTRIES, MAX_SEGMENT_ENTRIES, MAX_STATS_SEGMENTS_PER_ROUTE, SEGMENT_NAME
 from openpilot.starpilot.models.catalog import model_entries
 from openpilot.starpilot.models.receipt import logged_model_load
@@ -28,7 +29,7 @@ MAX_SPEED_MPS = 70.0
 # Route bytes are processed one bounded segment at a time, never concatenated.
 # Admit long recordings above the old 256 MiB cap without unbounded offroad work.
 MAX_ROUTE_COMPRESSED_BYTES = 1024 * 1024 * 1024
-ANALYSIS_VERSION = 9  # 9: top speed
+ANALYSIS_VERSION = 10  # 9: top speed; 10: saved GPS trace
 TOP_SPEED_HOLD_S = 1.0
 MAX_MODEL_METADATA_SECONDS = 4.0
 DISTRACTED_EVENT = 'driverDistracted2'
@@ -387,6 +388,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
     control_samples = ControlSamples()
     distance = engaged = 0.0
     top_speed = SustainedMax()
+    trace_points: list[tuple] = []
     car_pairs = state_pairs = 0
     coverage_gap = False
     end_of_route = False
@@ -426,6 +428,8 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
         # damaged frame, and never bridge a missing interior segment.
         omitted_tail = True
         break
+      # the route map's GPS, from the same decode (gpsLocation, carControl and selfdriveState are retained)
+      trace_points.extend((*point, index) for point in segment_points(events))
       segment_end = False
       for event in events:
         if not allowed():
@@ -556,6 +560,8 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
       result['distanceMeters'] = round(distance, 2)
     if top_speed.value is not None:
       result['maxSpeedMps'] = round(top_speed.value, 2)
+    if trace_points:
+      result['tracePoints'] = trace_points
     if state_pairs and not coverage_gap:
       result['engagedSeconds'] = round(min(engaged, duration), 3)
       result['engagedPercent'] = round(min(engaged, duration) / duration * 100, 1)

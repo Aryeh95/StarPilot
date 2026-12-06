@@ -9,7 +9,7 @@ import { RouteWorkspace } from "./route-workspace.js"
 import { ReplayExportClient } from "./replay-export.js"
 import { replayableSegment } from "./replay.js"
 import { markRaw, shallowReactive } from "../vendor/vue/vue.esm-browser.js"
-import { validLocalHistory, hasVideo, routeMatchesSearch, routeDate, formatDuration, routeStatsLabel } from "./recording-data.js"
+import { validLocalHistory, hasVideo, routeMatchesSearch, routeDate, formatDuration, routeStatsLabel, isShortRoute } from "./recording-data.js"
 export * from "./recording-data.js"
 
 export class LocalHistoryFeed extends SnapshotFeed {
@@ -21,22 +21,37 @@ export class LocalHistoryFeed extends SnapshotFeed {
   start() { if (bluetoothConnection()) return this.stop(); return super.start() }
 }
 
+function metricRank(a, b, field) {
+  const av = typeof a.stats?.[field] === "number" && Number.isFinite(a.stats[field]) ? a.stats[field] : null
+  const bv = typeof b.stats?.[field] === "number" && Number.isFinite(b.stats[field]) ? b.stats[field] : null
+  if (av === null && bv === null) return (b.startTime || b.fileTime || 0) - (a.startTime || a.fileTime || 0)
+  if (av === null) return 1
+  if (bv === null) return -1
+  return bv - av || ((b.startTime || b.fileTime || 0) - (a.startTime || a.fileTime || 0))
+}
+
 export const LocalRecordingsPage = {
   name: "LocalRecordingsPage",
   components: { WikiHelp, GxState, GxNotice, BluetoothNotice, RecordingActions, GalaxySelect, RouteWorkspace },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     routePath: { type: String, default: "/recordings" }, go: { type: Function, default: () => {} } },
-  data: () => ({ bluetooth: bluetoothConnection(), sortOrder: "newest", query: "", preservedOnly: false, status: "idle", data: null, error: "", entryMode: "footage", exports: null }),
+  data: () => ({ bluetooth: bluetoothConnection(), sortOrder: "newest", query: "", preservedOnly: false, hideShort: false, status: "idle", data: null, error: "", entryMode: "footage", exports: null }),
   computed: {
     selectedRouteId() { const id = this.routePath.startsWith("/recordings/") ? this.routePath.slice(12) : null; return id },
-    selectedSummary() { return this.data?.routes.find(route => route.routeId === this.selectedRouteId) || null },
+    selectedSummary() {
+      const found = this.data?.routes.find(route => route.routeId === this.selectedRouteId)
+      return found ? { ...found, isMetric: Boolean(this.data?.isMetric) } : null
+    },
     stats() { const routes = this.data?.routes || []; return { count: routes.length, minutes: routes.reduce((sum, route) => sum + route.segmentCount, 0), preserved: routes.filter(route => route.preserved).length } },
     routeCards() {
       const ordered = (this.data?.routes || []).slice().sort((a, b) => {
+        if (this.sortOrder === "distance") return metricRank(a, b, "distanceMeters")
+        if (this.sortOrder === "moving") return metricRank(a, b, "movingSeconds")
+        if (this.sortOrder === "speed") return metricRank(a, b, "maxSpeedMps")
         if (["longest", "shortest"].includes(this.sortOrder)) return (b.segmentCount - a.segmentCount) * (this.sortOrder === "shortest" ? -1 : 1)
         return ((b.startTime || b.fileTime || 0) - (a.startTime || a.fileTime || 0)) * (this.sortOrder === "oldest" ? -1 : 1)
       })
-      return ordered.filter(route => (!this.preservedOnly || route.preserved) &&
+      return ordered.filter(route => (!this.preservedOnly || route.preserved) && (!this.hideShort || !isShortRoute(route)) &&
         routeMatchesSearch(route, this.query)).map((route) => ({ ...route, date: routeDate(route) }))
     },
   },
@@ -90,11 +105,11 @@ export const LocalRecordingsPage = {
         </GxNotice>
         <section class="gx-card gx-recordings__library">
           <div class="gx-recordings__filters">
-            <input class="gx-field" type="search" aria-label="Search routes" placeholder="Search drives, dates or IDs…" v-model="query" />
+            <input class="gx-field" type="search" aria-label="Search routes" placeholder="Search drives, places, dates or IDs…" v-model="query" />
             <GalaxySelect class="gx-field" aria-label="Sort routes" :value="sortOrder" @change="sortOrder=$event.target.value">
-              <option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="longest">Longest duration</option><option value="shortest">Shortest duration</option>
+              <option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="longest">Longest duration</option><option value="shortest">Shortest duration</option><option value="distance">Longest distance</option><option value="moving">Longest moving time</option><option value="speed">Top speed</option>
             </GalaxySelect>
-            <div class="gx-recordings__tabs gx-tabs" aria-label="Filter routes"><button class="gx-btn gx-btn--tonal" :aria-pressed="!preservedOnly" @click="preservedOnly=false">All</button><button class="gx-btn gx-btn--tonal" :aria-pressed="preservedOnly" @click="preservedOnly=true">Preserved · {{ stats.preserved }}</button></div>
+            <div class="gx-recordings__tabs gx-tabs" aria-label="Filter routes"><button class="gx-btn gx-btn--tonal" :aria-pressed="!preservedOnly" @click="preservedOnly=false">All</button><button class="gx-btn gx-btn--tonal" :aria-pressed="preservedOnly" @click="preservedOnly=true">Preserved · {{ stats.preserved }}</button><button class="gx-btn gx-btn--tonal" :aria-pressed="hideShort" @click="hideShort=!hideShort">{{ data?.isMetric ? 'Hide under 0.8 km' : 'Hide under 0.5 mi' }}</button></div>
           </div>
         </section>
         <GxState v-if="status === 'loading'" loading>Finding local drives…</GxState><GxNotice tone="danger" v-if="status === 'unavailable'">{{ error }}</GxNotice>
@@ -105,7 +120,7 @@ export const LocalRecordingsPage = {
             <p v-if="!routeCards.length" class="gx-recordings__empty">{{ data.routes.length ? 'No drives match your filters.' : 'No saved drives found on this device.' }}</p>
             <article v-for="route in routeCards" :key="route.routeId" class="gx-recordings__row" :class="{'gx-recordings__row--preserved': route.preserved}">
               <button class="gx-recordings__drive" :data-route-id="route.routeId" :aria-label="'Open route ' + (route.displayName || route.date.label)" @click="openRoute(route)">
-                <span class="gx-recordings__name"><span class="gx-row__label"><span translate="no">{{ route.displayName !== route.routeId ? route.displayName : route.date.label }}</span></span><span v-if="route.preserved" class="gx-chip">Preserved</span></span>
+                <span class="gx-recordings__name"><span class="gx-row__label"><span translate="no">{{ route.displayName !== route.routeId ? route.displayName : route.date.label }}</span></span><span v-if="route.stats?.placeLabel" class="gx-chip">{{ route.stats.placeLabel }}</span><span v-if="route.preserved" class="gx-chip">Preserved</span></span>
                 <span class="gx-row__desc"><template v-if="route.displayName !== route.routeId">{{ route.date.label }} · </template>~{{ formatDuration(route.segmentCount) }}<template v-if="routeStatsLabel(route.stats, data.isMetric)"> · {{ routeStatsLabel(route.stats, data.isMetric) }}</template></span>
               </button>
               <span class="gx-note">{{ route.segmentCount }} {{ route.segmentCount === 1 ? "segment" : "segments" }}</span>

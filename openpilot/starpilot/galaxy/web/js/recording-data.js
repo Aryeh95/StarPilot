@@ -84,9 +84,13 @@ export const detailMetric = (seconds, unit = "s") => seconds === null ? "Unavail
 const searchText = value => String(value || "").normalize("NFKD").replace(/\p{M}/gu, "")
   .toLocaleLowerCase().replace(/(\d+)(?:st|nd|rd|th)\b/g, "$1").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
 
+export const SHORT_DRIVE_METERS = 804.672
+export const isShortRoute = (route) => typeof route?.stats?.distanceMeters === "number" &&
+  Number.isFinite(route.stats.distanceMeters) && route.stats.distanceMeters < SHORT_DRIVE_METERS
+
 export function routeMatchesSearch(route, query) {
   const date = routeDate(route)
-  const index = searchText(`${route.displayName || ""} ${route.routeId} ${date.label} ${date.datetime || ""}`)
+  const index = searchText(`${route.displayName || ""} ${route.routeId} ${date.label} ${date.datetime || ""} ${route.stats?.placeLabel || ""} ${route.stats?.model || ""}`)
   return searchText(query).split(" ").every(word => index.includes(word))
 }
 
@@ -115,8 +119,9 @@ export function routeStatsLabel(stats, metric) {
   const parts = [moving === null ? distance : `${distance} in ${formatMoving(moving)} moving`]
   if (finite(stats.engagedPercent) && stats.engagedPercent <= 100) parts.push(`${Math.round(stats.engagedPercent)}% openpilot`)
   if (finite(stats.aolPercent) && stats.aolPercent >= 0.5 && stats.aolPercent <= 100) parts.push(`${Math.round(stats.aolPercent)}% steering only`)
-  if (moving !== null) parts.push(`avg ${speed(stats.distanceMeters / moving)}`)
-  if (finite(stats.maxSpeedMps) && stats.maxSpeedMps <= 100) parts.push(`top ${speed(stats.maxSpeedMps)}`)
+  const avgMps = moving !== null ? stats.distanceMeters / moving : 0
+  if (moving !== null) parts.push(`avg ${speed(avgMps)}`)
+  if (finite(stats.maxSpeedMps) && stats.maxSpeedMps <= 100) parts.push(`top ${speed(Math.max(stats.maxSpeedMps, avgMps))}`)
   return parts.join(" · ")
 }
 

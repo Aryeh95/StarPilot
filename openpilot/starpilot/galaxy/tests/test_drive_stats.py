@@ -198,10 +198,11 @@ class DriveStatsTest(unittest.TestCase):
     owner = self.owner()
     record = analyzed(self.root, route('abc'), lambda: True)
     unmeasured = {**analyzed(self.root, route('nodist'), lambda: True), 'distanceMeters': None}
-    owner._records = {'abc': {**record, 'aolPercent': 2.0}, 'nodist': unmeasured}
+    owner._records = {'abc': {**record, 'aolPercent': 2.0, 'endpoints': [41.0, -74.0, 41.1, -74.1]}, 'nodist': unmeasured}
     self.assertEqual(owner.recording_metrics(['abc', 'nodist', 'missing']),
                      {'abc': {'distanceMeters': 1000.0, 'durationSeconds': 60.0, 'movingSeconds': None, 'maxSpeedMps': None, 'engagedPercent': 50.0,
-                              'aolPercent': 2.0, 'partial': False}})
+                              'aolPercent': 2.0, 'model': 'Test Model', 'partial': False}})
+    self.assertEqual(owner.recording_endpoints(['abc', 'nodist', 'missing']), {'abc': [41.0, -74.0, 41.1, -74.1]})
     self.assertIsNone(owner._worker)
     self.assertEqual(self.history.scans, 0)
 

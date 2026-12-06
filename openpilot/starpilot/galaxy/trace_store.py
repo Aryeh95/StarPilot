@@ -57,12 +57,14 @@ class TraceStore:
     self.directory = Path(directory)
     self.lock = threading.Lock()
 
-  def save(self, route_id: str, manifest: dict, trace: dict) -> None:
+  def save(self, route_id: str, manifest: dict, trace: dict, *, segments: list[str] | None = None) -> None:
     filename = _filename(route_id)
     if filename is None or not isinstance(trace, dict) or not trace.get('points'):
       return
-    body = json.dumps({'version': STORE_VERSION, 'routeId': route_id, 'sources': _identity(manifest), 'trace': trace},
-                      separators=(',', ':'), allow_nan=False).encode()
+    payload: dict[str, object] = {'version': STORE_VERSION, 'routeId': route_id, 'sources': _identity(manifest), 'trace': trace}
+    if segments is not None:
+      payload['segments'] = [str(name) for name in segments]
+    body = json.dumps(payload, separators=(',', ':'), allow_nan=False).encode()
     data = zstd.ZstdCompressor(level=9).compress(body)
     if len(data) > MAX_FILE_BYTES:
       return
@@ -102,6 +104,9 @@ class TraceStore:
        not isinstance(saved.get('sources'), dict) or not isinstance(saved.get('trace'), dict):
       return None
     names = [segment.get('segmentName') for segment in segments if isinstance(segment, dict) and type(segment.get('segmentName')) is str]
+    saved_segments = saved.get('segments')
+    if saved_segments is not None and (not isinstance(saved_segments, list) or not set(names) <= set(saved_segments)):
+      return None
     now = current_identity(root, names)
     # deletions are fine; a new or rewritten log (a drive still recording, a repaired segment) is not
     if not now or any(saved['sources'].get(key) != value for key, value in now.items()):

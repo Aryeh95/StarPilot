@@ -2,22 +2,38 @@ import { markRaw } from "../vendor/vue/vue.esm-browser.js"
 import { GxNotice } from "./notice.js"
 import { RasterMap, metersPerPixelInverse } from "./navigation-map.js"
 import { requestJson } from "./startup.js"
-import { TRACE_STATES, traceUrl, validTrace, traceRuns, toLocation, nearestPoint, formatElapsed, formatSpeed,
-  traceDistance } from "./route-trace.js"
+import { TRACE_STATES, EVENT_TYPES, traceUrl, validTrace, traceRuns, speedBands, speedRuns, peakSpeedIndex,
+  segmentSliceRuns, segmentOffsetSeconds, toLocation, nearestPoint, formatElapsed, formatSpeed,
+  traceDistance, buildGpx } from "./route-trace.js"
 
 const POLL_MS = 1200      // while the device reads more of the route
 const MAX_POLLS = 120
 const TAP_PX = 28
 
-// A saved route's GPS trace on the navigation map, coloured by who was steering.
+const EVENT_STYLE = Object.fromEntries(EVENT_TYPES.map(item => [item.kind, item]))
+
+// A saved route's GPS trace on the navigation map, coloured by engagement or speed.
 export const RouteMap = {
   components: { GxNotice },
-  props: { routeId: { type: String, required: true }, unauthorized: { type: Function, required: true } },
-  emits: ["segment"],
-  data: () => ({ trace: null, status: "loading", error: "", tileError: "", selected: -1, provider: null, polls: 0 }),
+  props: {
+    routeId: { type: String, required: true },
+    unauthorized: { type: Function, required: true },
+    activeSegment: { type: Number, default: null },
+    availableSegments: { type: Array, default: null },
+    startTime: { type: Number, default: null },
+    title: { type: String, default: "" },
+  },
+  emits: ["segment", "seek"],
+  data: () => ({ trace: null, status: "loading", error: "", tileError: "", selected: -1, selectedEvent: -1,
+    colorMode: "engagement", provider: null, polls: 0 }),
   computed: {
     states() { return TRACE_STATES.filter(item => this.trace?.points.some(point => point[4] === item.state)) },
+    bands() { return speedBands(Boolean(this.trace?.isMetric)) },
+    peakIndex() { return this.trace?.points.length ? peakSpeedIndex(this.trace.points) : -1 },
+    peakPoint() { return this.peakIndex >= 0 ? this.trace?.points[this.peakIndex] : null },
     point() { return this.selected >= 0 ? this.trace?.points[this.selected] : null },
+    events() { return this.trace?.events || [] },
+    activeEvent() { return this.selectedEvent >= 0 ? this.events[this.selectedEvent] : null },
     googleMap() { return this.provider?.mapProvider === "google" && !!this.provider?.hasGoogleKey && !this.provider?.googleMap?.failure },
     distance() {
       if (!this.trace) return ""
@@ -31,6 +47,10 @@ export const RouteMap = {
         ? `GPS read for ${read} of ${this.trace.segments} segments. The rest is read while the car is parked and off.`
         : `Reading GPS… ${read} of ${this.trace.segments} segments`
     },
+  },
+  watch: {
+    activeSegment() { if (this.trace?.points.length) this.draw(false) },
+    colorMode() { if (this.trace?.points.length) this.draw(false) },
   },
   mounted() {
     this.map = markRaw(new RasterMap(this.$refs.canvas, (error) => { if (error !== undefined) this.tileError = error }))
@@ -60,6 +80,7 @@ export const RouteMap = {
       this.load()
     },
     async load() {
+      clearTimeout(this.timer)
       try {
         const result = await requestJson(traceUrl(this.routeId), { timeout: 20000, request: { signal: this.controller.signal } })
         if (this.closed) return
@@ -77,16 +98,41 @@ export const RouteMap = {
       }
     },
     draw(fit) {
+      if (!this.trace) return
       const { points, breaks } = this.trace
-      const style = Object.fromEntries(TRACE_STATES.map(item => [item.state, item]))
-      this.map.traces = traceRuns(points, breaks).map(run => ({ points: run.points, color: style[run.state].color,
-        casing: style[run.state].casing, size: 5 }))
+      const traces = []
+      if (this.activeSegment !== null) {
+        for (const slice of segmentSliceRuns(points, breaks, this.activeSegment)) {
+          traces.push({ points: slice, color: "#ffffff", casing: "#ffb224", size: 9 })
+        }
+      }
+      if (this.colorMode === "speed") {
+        for (const run of speedRuns(points, breaks, this.trace.isMetric)) {
+          traces.push({ points: run.points, color: run.color, casing: run.casing, size: 5 })
+        }
+      } else {
+        const style = Object.fromEntries(TRACE_STATES.map(item => [item.state, item]))
+        for (const run of traceRuns(points, breaks)) {
+          traces.push({ points: run.points, color: style[run.state].color, casing: style[run.state].casing, size: 5 })
+        }
+      }
+      this.map.traces = traces
       const markers = []
       if (points.length) {
         markers.push({ ...toLocation(points[0]), color: "#3ccf7a", size: 7 })
         if (this.trace.complete) markers.push({ ...toLocation(points[points.length - 1]), color: "#e5484d", size: 7 })
       }
-      if (this.point) markers.push({ ...toLocation(this.point), color: "#ffb224", size: 8 })
+      if (this.colorMode === "speed" && this.peakPoint) {
+        markers.push({ ...toLocation(this.peakPoint), color: "#f05545", size: 7 })
+      }
+      for (const ev of this.events) {
+        markers.push({ latitude: ev[0], longitude: ev[1], color: EVENT_STYLE[ev[3]]?.color || "#ffb224", size: 6.5 })
+      }
+      if (this.activeEvent) {
+        markers.push({ latitude: this.activeEvent[0], longitude: this.activeEvent[1], color: "#ffb224", size: 9 })
+      } else if (this.point) {
+        markers.push({ ...toLocation(this.point), color: "#ffb224", size: 8 })
+      }
       this.map.markers = markers
       if (fit) this.overview()
       else this.map.draw()
@@ -97,11 +143,60 @@ export const RouteMap = {
     choose(place) {
       if (!this.trace?.points.length) return
       const limit = TAP_PX / metersPerPixelInverse(place.latitude, this.map.zoom)
-      this.selected = nearestPoint(this.trace.points, place, limit)
+      if (this.events.length) {
+        const eventPoints = this.events.map(ev => [ev[0], ev[1], ev[2], null, 0, ev[4]])
+        const hitEvent = nearestPoint(eventPoints, place, limit, eventPoints.map((_, idx) => idx).slice(1))
+        if (hitEvent >= 0) {
+          this.selectedEvent = hitEvent
+          this.selected = -1
+          this.draw(false)
+          return
+        }
+      }
+      this.selectedEvent = -1
+      this.selected = nearestPoint(this.trace.points, place, limit, this.trace.breaks)
       this.draw(false)
     },
+    selectEvent(index) {
+      const ev = this.events[index]
+      if (!ev) return
+      this.selectedEvent = index
+      this.selected = -1
+      this.map.center = { latitude: ev[0], longitude: ev[1] }
+      this.draw(false)
+    },
+    selectPeak() {
+      if (this.peakIndex < 0) return
+      this.selectedEvent = -1
+      this.selected = this.peakIndex
+      this.map.center = toLocation(this.trace.points[this.peakIndex])
+      this.draw(false)
+    },
+    canShowSegment(seg) {
+      return seg !== null && seg !== undefined && (!Array.isArray(this.availableSegments) || this.availableSegments.includes(seg))
+    },
+    pointOffset(seg, elapsedSeconds) {
+      return segmentOffsetSeconds(this.trace?.points, seg, elapsedSeconds)
+    },
+    jumpTo(seg, elapsedSeconds) {
+      const offset = this.pointOffset(seg, elapsedSeconds)
+      if (offset !== null) this.$emit("seek", { segment: seg, seconds: offset })
+      this.$emit("segment", seg)
+    },
+    downloadGpx() {
+      if (!this.trace?.points.length) return
+      const xml = buildGpx(this.trace, { routeId: this.routeId, startTime: this.startTime, title: this.title })
+      const url = URL.createObjectURL(new Blob([xml], { type: "application/gpx+xml" }))
+      const link = document.createElement("a")
+      link.href = url
+      link.download = `${this.routeId.replace(/[^a-zA-Z0-9_-]+/g, "_")}.gpx`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    },
+    eventLabel(kind) { return EVENT_STYLE[kind]?.label || kind },
+    eventColor(kind) { return EVENT_STYLE[kind]?.color || "#ffb224" },
     speed(point) { return formatSpeed(point[3], this.trace?.isMetric) },
-    elapsed(point) { return formatElapsed(point[2]) },
+    elapsed(seconds) { return formatElapsed(seconds) },
   },
   template: `<div class="gx-route-map">
     <section class="gx-navigation-map gx-route-map__map" aria-label="Map of this drive">
@@ -124,17 +219,40 @@ export const RouteMap = {
     <p v-else-if="status === 'empty'" class="gx-note">No GPS fixes were recorded on this drive.</p>
     <template v-else>
       <p v-if="progress" class="gx-note" role="status">{{ progress }}</p>
+      <div class="gx-route-map__toolbar">
+        <div class="gx-tabs" role="group" aria-label="Map colour mode">
+          <button type="button" class="gx-btn gx-btn--tonal" :aria-pressed="colorMode === 'engagement'" @click="colorMode = 'engagement'">Engagement</button>
+          <button type="button" class="gx-btn gx-btn--tonal" :aria-pressed="colorMode === 'speed'" @click="colorMode = 'speed'">Speed</button>
+        </div>
+        <button type="button" class="gx-btn gx-btn--tonal" :disabled="!trace?.points.length" @click="downloadGpx"><i class="bi bi-download" aria-hidden="true"></i>Download GPX</button>
+      </div>
       <ul class="gx-route-map__legend" aria-label="Line colours">
-        <li v-for="item in states" :key="item.key"><span class="gx-route-map__swatch" :style="{ background: item.color }"></span>{{ item.label }}</li>
+        <template v-if="colorMode === 'engagement'">
+          <li v-for="item in states" :key="item.key"><span class="gx-route-map__swatch" :style="{ background: item.color }"></span>{{ item.label }}</li>
+        </template>
+        <template v-else>
+          <li v-for="band in bands" :key="band.key"><span class="gx-route-map__swatch" :style="{ background: band.color }"></span>{{ band.label }}</li>
+          <li v-if="peakPoint"><button type="button" class="gx-route-map__chip" @click="selectPeak"><span class="gx-route-map__swatch gx-route-map__swatch--dot" style="background:#f05545"></span>Top {{ speed(peakPoint) }}</button></li>
+        </template>
         <li><span class="gx-route-map__swatch gx-route-map__swatch--dot" style="background:#3ccf7a"></span>Start</li>
         <li v-if="trace.complete"><span class="gx-route-map__swatch gx-route-map__swatch--dot" style="background:#e5484d"></span>End</li>
+        <li v-if="activeSegment !== null"><span class="gx-route-map__swatch" style="background:#ffb224"></span>Segment {{ activeSegment }}</li>
         <li class="gx-note">{{ distance }}</li>
       </ul>
-      <div v-if="point" class="gx-route-map__point" role="status">
-        <span><strong>{{ elapsed(point) }}</strong> into the drive · {{ speed(point) }} · {{ states.find(item => item.state === point[4])?.label || '' }}</span>
-        <button v-if="point[5] !== null && point[5] !== undefined" type="button" class="gx-btn gx-btn--tonal" @click="$emit('segment', point[5])">Show segment {{ point[5] }}</button>
+      <div v-if="events.length" class="gx-route-map__events" aria-label="Notable drive moments">
+        <button v-for="(ev, idx) in events" :key="idx" type="button" class="gx-route-map__chip" :aria-pressed="selectedEvent === idx" @click="selectEvent(idx)">
+          <span class="gx-route-map__swatch gx-route-map__swatch--dot" :style="{ background: eventColor(ev[3]) }"></span>{{ eventLabel(ev[3]) }} · {{ elapsed(ev[2]) }}
+        </button>
       </div>
-      <p v-else class="gx-note">Tap the line to see the time and speed there.</p>
+      <div v-if="activeEvent" class="gx-route-map__point" role="status">
+        <span><strong>{{ eventLabel(activeEvent[3]) }}</strong> at {{ elapsed(activeEvent[2]) }} into the drive</span>
+        <button v-if="canShowSegment(activeEvent[4])" type="button" class="gx-btn gx-btn--tonal" @click="jumpTo(activeEvent[4], activeEvent[2])">Show segment {{ activeEvent[4] }}<template v-if="pointOffset(activeEvent[4], activeEvent[2]) !== null"> · {{ elapsed(pointOffset(activeEvent[4], activeEvent[2])) }}</template></button>
+      </div>
+      <div v-else-if="point" class="gx-route-map__point" role="status">
+        <span><strong>{{ elapsed(point[2]) }}</strong> into the drive · {{ speed(point) }} · {{ states.find(item => item.state === point[4])?.label || '' }}</span>
+        <button v-if="canShowSegment(point[5])" type="button" class="gx-btn gx-btn--tonal" @click="jumpTo(point[5], point[2])">Show segment {{ point[5] }}<template v-if="pointOffset(point[5], point[2]) !== null"> · {{ elapsed(pointOffset(point[5], point[2])) }}</template></button>
+      </div>
+      <p v-else class="gx-note">Tap the line or an event pin to see the time and speed there.</p>
     </template>
   </div>`,
 }

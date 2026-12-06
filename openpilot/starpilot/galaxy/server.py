@@ -349,6 +349,27 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
       server.drive_stats_source = drive_stats_source
       return drive_stats_source
 
+  def _enrich_route_metrics(owner, route_ids) -> dict:
+    ids = list(route_ids)
+    metrics = owner.recording_metrics(ids)
+    if not metrics or not hasattr(owner, 'recording_endpoints'):
+      return metrics
+    endpoints_by_route = owner.recording_endpoints(ids)
+    if not endpoints_by_route:
+      return metrics
+    cleaned = {route_id: dict(item) for route_id, item in metrics.items() if isinstance(item, dict)}
+    favorites = []
+    try:
+      favorites = navigation_owner().read().get('favorites', [])
+    except Exception:
+      favorites = []
+    if favorites:
+      from openpilot.starpilot.galaxy.gps_trace import place_label
+      for route_id, endpoints in endpoints_by_route.items():
+        if route_id in cleaned and (label := place_label(endpoints, favorites)) is not None:
+          cleaned[route_id]['placeLabel'] = label
+    return cleaned
+
   def software_owner():
     nonlocal software_operations_source
     with software_lock:
@@ -1403,12 +1424,31 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           detail['logArchiveAvailable'] = detail['inventoryComplete'] and 0 < log_bytes <= MAX_SOURCE_BYTES
           detail['segments'] = [{key: value for key, value in segment.items() if key != 'sourceFiles'}
                                 for segment in detail['segments']]
+          is_metric, dongle, dates, device_ids, metrics = False, None, {}, {}, {}
+          try:
+            from openpilot.common.params import Params
+            from openpilot.starpilot.saved_source import read_saved
+            from openpilot.starpilot.connect.provider import PROVIDERS, recording_device_id
+            params = Params()
+            is_metric = params.get_bool('IsMetric')
+            device_ids = {name: recording_device_id(name, params) for name in PROVIDERS}
+            raw, readable = read_saved(params, 'DongleId', 32)
+            dongle = raw.decode('ascii', errors='replace') if readable and raw is not None else None
+          except Exception:
+            pass
+          try:
+            owner = statistics_owner()
+            dates = owner.recording_dates([detail['routeId']])
+            metrics = _enrich_route_metrics(owner, [detail['routeId']])
+          except Exception:
+            pass
+          recording_details({'routes': [detail]}, dates, dongle, device_ids=device_ids, metrics=metrics)
         except (CatalogError, ValueError, DriveHistoryUnavailable) as error:
           if self.require_session():
             self.json(409, {'error': str(error) or 'Route inventory unavailable'})
         else:
           if self.require_session():
-            self.json(200, {'schemaVersion': 1, 'source': 'local', 'route': detail})
+            self.json(200, {'schemaVersion': 1, 'source': 'local', 'isMetric': is_metric, 'route': detail})
       elif path == '/api/recordings/local':
         if not self.require_session():
           return
@@ -1424,10 +1464,15 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
               device_ids = {name: recording_device_id(name, params) for name in PROVIDERS}
               raw, readable = read_saved(params, 'DongleId', 32)
               dongle = raw.decode('ascii', errors='replace') if readable and raw is not None else None
-              dates = statistics_owner().recording_dates(route['routeId'] for route in result['routes'])
-              metrics = statistics_owner().recording_metrics([route['routeId'] for route in result['routes']])
-            except (OSError, RuntimeError, AttributeError, ValueError):
+            except (OSError, RuntimeError, AttributeError, ValueError, ImportError):
               pass  # Optional metadata must not hide usable local recordings.
+            try:
+              owner = statistics_owner()
+              route_ids = [route['routeId'] for route in result['routes']]
+              dates = owner.recording_dates(route_ids)
+              metrics = _enrich_route_metrics(owner, route_ids)
+            except (OSError, RuntimeError, AttributeError, ValueError, ImportError):
+              pass
             result = recording_details(result, dates, dongle, device_ids=device_ids, metrics=metrics)
             try:
               result['isMetric'] = Params().get_bool('IsMetric')

@@ -11,6 +11,7 @@ import zstandard as zstd
 
 from openpilot.cereal import messaging
 from openpilot.starpilot.galaxy import route_trace
+from openpilot.starpilot.galaxy.gps_trace import encode, place_label, resolve_segments, segment_scan
 from openpilot.starpilot.galaxy.route_trace import (STATE_ENGAGED, STATE_MANUAL, STATE_STEERING, RouteTrace,
                                                     RouteTraceUnavailable, segment_points, thin)
 
@@ -101,13 +102,46 @@ class ThinTest(unittest.TestCase):
     kept, breaks = thin([self.point(0, 0), self.point(1, 20), self.point(30, 40), self.point(31, 60)])
     self.assertEqual(breaks, [2])
 
-  def test_cap_keeps_breaks_and_state_changes(self):
+  def test_stationary_red_light_stop_thins_without_breaking_the_line(self):
+    moving_in = [self.point(0, 0), self.point(1, 12)]
+    stopped = [self.point(t, 12.5) for t in range(2, 50)]  # 48 s stopped with continuous 1 Hz GPS fixes
+    moving_out = [self.point(50, 25), self.point(51, 40)]
+    kept, breaks = thin(moving_in + stopped + moving_out)
+    self.assertEqual(breaks, [])
+    self.assertLessEqual(len(kept), 5)
+
+  def test_cap_keeps_breaks_and_state_changes_within_max_points(self):
     times = [*range(6000), *range(6100, 12100)]  # a 100 s gap after 6000 s
     points = [self.point(t, t * 10.0, STATE_STEERING if 4000 <= t < 4010 else STATE_MANUAL) for t in times]
     kept, breaks = thin(points)
-    self.assertLessEqual(len(kept), route_trace.MAX_POINTS + 50)
+    self.assertLessEqual(len(kept), route_trace.MAX_POINTS)
     self.assertEqual(len(breaks), 1)
     self.assertEqual(sum(1 for a, b in zip(kept, kept[1:], strict=False) if a[4] != b[4]), 2)
+    # many state transitions still stay strictly within MAX_POINTS
+    dense_transitions = [self.point(t, t * 10.0, t % 3) for t in range(6000)]
+    capped, _ = thin(dense_transitions)
+    self.assertLessEqual(len(capped), route_trace.MAX_POINTS)
+
+  def test_cross_segment_state_carry_single_receiver_and_place_labels(self):
+    seg0 = [selfdrive(0, True), control(0, True), gps(1 * SECOND, 41.0, -74.0, kind='gpsLocationExternal'),
+            gps(2 * SECOND, 41.001, -74.0, kind='gpsLocationExternal')]
+    # segment 1 starts with a GPS fix before selfdriveState/carControl and also has noisy internal GPS
+    seg1 = [gps(60 * SECOND + 100_000_000, 41.01, -74.0, kind='gpsLocationExternal'),
+            gps(60 * SECOND + 100_000_000, 41.05, -74.05, kind='gpsLocation'),
+            gps(61 * SECOND, 41.051, -74.05, kind='gpsLocation'),
+            selfdrive(60 * SECOND + 400_000_000, True), control(60 * SECOND + 400_000_000, True),
+            gps(62 * SECOND, 41.011, -74.0, kind='gpsLocationExternal')]
+    points, _ = resolve_segments([(0, segment_scan(seg0)), (1, segment_scan(seg1))])
+    self.assertEqual(len(points), 4)  # all 4 external fixes, never switching to internal GPS in segment 1
+    self.assertEqual([p[4] for p in points], [STATE_STEERING] * 4)
+
+    favorites = [
+      {'id': 'h', 'name': '123 Main', 'latitude': 41.0, 'longitude': -74.0, 'label': 'home'},
+      {'id': 'w', 'name': '456 Corp', 'latitude': 41.011, 'longitude': -74.0, 'label': 'work'},
+    ]
+    self.assertEqual(place_label([41.0005, -74.0, 41.0108, -74.0], favorites), 'Home \u2192 Work')
+    self.assertEqual(place_label([41.0005, -74.0, None, None], favorites), 'From Home')
+    self.assertIsNone(place_label([42.0, -75.0, 42.1, -75.1], favorites))
 
 
 class RouteTraceTest(unittest.TestCase):
@@ -248,12 +282,30 @@ class SavedTraceHttpTest(unittest.TestCase):
         def stored_trace(self, detail):
           return saved if detail['routeId'] == ROUTE else None
 
+        def recording_dates(self, route_ids):
+          return {ROUTE: 1_700_000_000.0}
+
+        def recording_metrics(self, route_ids):
+          return {ROUTE: {'distanceMeters': 1900.0, 'durationSeconds': 120.0, 'movingSeconds': 100.0,
+                          'maxSpeedMps': 24.0, 'engagedPercent': 90.0, 'aolPercent': None,
+                          'model': 'Firehose', 'partial': False}}
+
+        def recording_endpoints(self, route_ids):
+          return {ROUTE: [41.2, -74.2, 41.2019, -74.2]}
+
+      class Nav:
+        def read(self):
+          return {'favorites': [
+            {'id': 'h', 'name': '1 Main', 'latitude': 41.2, 'longitude': -74.2, 'label': 'home'},
+            {'id': 'w', 'name': '2 Corp', 'latitude': 41.202, 'longitude': -74.2, 'label': 'work'},
+          ]}
+
       class NoDecoding(RouteTrace):
         def trace(self, route):
           raise AssertionError('logs were read although a saved trace exists')
 
       server = make_server(port=0, owner=access, recordings=DriveHistory(recordings), drive_stats=Stats(),
-                           route_trace=NoDecoding(recordings, decode_allowed=lambda: True))
+                           navigation=Nav(), route_trace=NoDecoding(recordings, decode_allowed=lambda: True))
       worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
       worker.start()
       try:
@@ -274,6 +326,17 @@ class SavedTraceHttpTest(unittest.TestCase):
         result = json.loads(body)
         self.assertEqual((result['source'], result['complete'], result['routeId']), ('saved', True, ROUTE))
         self.assertEqual(result['points'], saved['points'])
+        # local list and detail both attach offline placeLabel and model without cloud calls
+        local_status, local_body, _ = request('GET', '/api/recordings/local', cookie)
+        self.assertEqual(local_status, 200, local_body)
+        local_route = json.loads(local_body)['routes'][0]
+        self.assertEqual(local_route['stats']['placeLabel'], 'Home \u2192 Work')
+        self.assertEqual(local_route['stats']['model'], 'Firehose')
+        detail_status, detail_body, _ = request('GET', f'/api/recordings/detail?routeId={ROUTE}', cookie)
+        self.assertEqual(detail_status, 200, detail_body)
+        detail_route = json.loads(detail_body)['route']
+        self.assertEqual(detail_route['stats']['placeLabel'], 'Home \u2192 Work')
+        self.assertEqual(detail_route['stats']['model'], 'Firehose')
       finally:
         server.shutdown()
         worker.join(2)

@@ -56,8 +56,13 @@ class TraceStoreTest(unittest.TestCase):
   def test_new_or_rewritten_logs_invalidate_it(self):
     write_logs(self.root, (2,))
     self.assertIsNone(self.store.load(self.root, selection(self.root, (0, 1, 2))))  # still recording
-    self.store.save(ROUTE, manifest(self.root, (0, 1, 2)), encode(POINTS))
+    self.store.save(ROUTE, manifest(self.root, (0, 1, 2)), encode(POINTS),
+                    segments=[f'{ROUTE}--0', f'{ROUTE}--1', f'{ROUTE}--2'])
     self.assertIsNotNone(self.store.load(self.root, selection(self.root, (0, 1, 2))))
+    # a newly created trailing segment directory with an empty/open log also invalidates the saved trace
+    (self.root / f'{ROUTE}--3').mkdir(parents=True, exist_ok=True)
+    (self.root / f'{ROUTE}--3' / 'qlog.zst').write_bytes(b'')
+    self.assertIsNone(self.store.load(self.root, selection(self.root, (0, 1, 2, 3))))
     (self.root / f'{ROUTE}--1' / 'qlog.zst').write_bytes(b'rewritten and longer')
     self.assertIsNone(self.store.load(self.root, selection(self.root, (0, 1, 2))))
 
@@ -113,11 +118,22 @@ class DriveStatsTraceTest(unittest.TestCase):
 
   def test_analysis_saves_the_trace_and_the_map_reads_it(self):
     def with_trace(root, selected, permitted):
-      return {**analyzed(root, selected, permitted), 'segmentCount': 2, 'tracePoints': POINTS}
+      return {**analyzed(root, selected, permitted), 'segmentCount': 2, 'tracePoints': POINTS,
+              'endpoints': [41.1, -74.1, 41.1118, -74.1], 'model': 'Firehose'}
     owner = self.run_scan(with_trace)
     self.assertIn(ROUTE, owner._records)
     self.assertNotIn('tracePoints', owner._records[ROUTE])  # the trace stays out of the statistics file
     self.assertEqual(owner.stored_trace(selection(self.root)), encode(POINTS))
+    metrics = owner.recording_metrics([ROUTE])[ROUTE]
+    self.assertEqual(metrics['model'], 'Firehose')
+    self.assertEqual(owner.recording_endpoints([ROUTE])[ROUTE], [41.1, -74.1, 41.1118, -74.1])
+
+  def test_incomplete_analysis_does_not_save_partial_trace_as_complete(self):
+    def cancelled(root, selected, permitted):
+      return {**analyzed(root, selected, permitted), 'complete': False, 'partial': False,
+              'reason': 'Analysis cancelled', 'tracePoints': POINTS[:10]}
+    owner = self.run_scan(cancelled)
+    self.assertIsNone(owner.stored_trace(selection(self.root)))
 
   def test_failed_analysis_saves_nothing(self):
     def broken(root, selected, permitted):

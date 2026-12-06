@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { routeStatsLabel, validLocalHistory } from "../web/js/recording-data.js"
+import { routeStatsLabel, validLocalHistory, isShortRoute, routeMatchesSearch } from "../web/js/recording-data.js"
 
 assert.equal(routeStatsLabel(null, false), "")
 assert.equal(routeStatsLabel({ distanceMeters: null, engagedPercent: 50 }, false), "")
@@ -20,6 +20,15 @@ assert.equal(routeStatsLabel({ distanceMeters: 300000, durationSeconds: 13000, m
 assert.equal(routeStatsLabel({ distanceMeters: 50, durationSeconds: 100, movingSeconds: 10 }, false), "0.0 mi")  // too little moving to average
 assert.equal(routeStatsLabel({ distanceMeters: 1609.344, durationSeconds: 120, maxSpeedMps: 33 }, false), "1.0 mi · top 74 mph")  // before re-analysis
 assert.equal(routeStatsLabel({ distanceMeters: 1609.344, movingSeconds: 120, maxSpeedMps: 400 }, false), "1.0 mi in 2 min moving · avg 30 mph")
+// 1 s sustained top speed never rounds below average moving speed
+assert.equal(routeStatsLabel({ distanceMeters: 432, movingSeconds: 32, maxSpeedMps: 13.0 }, false), "0.3 mi in 1 min moving · avg 30 mph · top 30 mph")
+
+// short-drive filter and offline place/model search
+assert.equal(isShortRoute({ segmentCount: 1, stats: null }), false)
+assert.equal(isShortRoute({ segmentCount: 1, stats: { distanceMeters: 500 } }), true)
+assert.equal(isShortRoute({ segmentCount: 2, stats: { distanceMeters: 900 } }), false)
+assert.equal(routeMatchesSearch({ routeId: "00000042--abcdef1234", stats: { placeLabel: "Home → Work", model: "Firehose" } }, "home work"), true)
+assert.equal(routeMatchesSearch({ routeId: "00000042--abcdef1234", stats: { placeLabel: "Home → Work", model: "Firehose" } }, "firehose"), true)
 
 // extra fields on a route and the list don't break the strict list check
 const segment = { number: 0, segmentName: "00000042--abcdef1234--0",

@@ -70,6 +70,16 @@ def _valid_record(value: object) -> bool:
       return False
   if value.get('model') is not None and (type(value['model']) is not str or len(value['model']) > 120):
     return False
+  endpoints = value.get('endpoints')
+  if endpoints is not None:
+    if (not isinstance(endpoints, list) or len(endpoints) != 4 or
+        _finite(endpoints[0], -90.0) is None or endpoints[0] > 90.0 or
+        _finite(endpoints[1], -180.0) is None or endpoints[1] > 180.0 or
+        (endpoints[2] is None) != (endpoints[3] is None)):
+      return False
+    if endpoints[2] is not None and (_finite(endpoints[2], -90.0) is None or endpoints[2] > 90.0 or
+                                     _finite(endpoints[3], -180.0) is None or endpoints[3] > 180.0):
+      return False
   if value.get('reason') is not None and (type(value['reason']) is not str or len(value['reason']) > 200):
     return False
   if value.get('engagedPercent') is not None and (_finite(value['engagedPercent']) is None or value['engagedPercent'] > 100):
@@ -457,7 +467,7 @@ class DriveStatsOwner:
           if not self._allowed():
             break  # A drive starting or shutdown is not an unreadable recording.
           record = {key: result.get(key) for key in ('routeId', 'startTime', 'endTime', 'distanceMeters', 'maxSpeedMps', 'movingSeconds',
-                    'durationSeconds', 'engagedSeconds', 'engagedPercent', 'aolSeconds', 'aolPercent', 'model',
+                    'durationSeconds', 'engagedSeconds', 'engagedPercent', 'aolSeconds', 'aolPercent', 'model', 'endpoints',
                     'distractedMoments', 'unresponsiveMoments', 'complete', 'reason', 'segmentCount')}
           record['partial'] = result.get('partial', False)
           record['ignored'] = bool(existing and existing.get('ignored'))
@@ -475,7 +485,8 @@ class DriveStatsOwner:
             prior_truncated = self._truncated
             record['ignored'] = bool(current and current.get('ignored'))
             refreshing_complete = (current and current.get('complete') and current.get('sourceSignature') == signature)
-            if record['complete'] or not refreshing_complete:
+            accepted = bool(record['complete'] or not refreshing_complete)
+            if accepted:
               self._records[route_id] = record
             if _has_stats(record):
               self._failures.pop(route_id, None)
@@ -492,8 +503,13 @@ class DriveStatsOwner:
               else:
                 self._failures[route_id] = prior_failure
               raise
-          if result.get('tracePoints'):
-            self._save_trace(route_id, manifest, result['tracePoints'])
+          if accepted and _has_stats(record) and result.get('tracePoints'):
+            analyzed_segments = result.get('analyzedSegments')
+            if analyzed_segments is None and record['complete']:
+              analyzed_segments = [s.get('segmentName') for s in route.get('segments', [])
+                                   if isinstance(s, dict) and type(s.get('segmentName')) is str]
+            self._save_trace(route_id, manifest, result['tracePoints'], events=result.get('traceEvents') or (),
+                             segments=analyzed_segments)
         except Exception as error:
           with self._lock:
             self._failures[route_id] = self._failure(signature, failed, type(error).__name__)
@@ -580,14 +596,20 @@ class DriveStatsOwner:
         if not record or record.get('distanceMeters') is None:
           continue
         metrics[identifier] = {key: record.get(key) for key in ('distanceMeters', 'durationSeconds', 'movingSeconds', 'maxSpeedMps',
-                                                                 'engagedPercent', 'aolPercent')}
+                                                                 'engagedPercent', 'aolPercent', 'model')}
         metrics[identifier]['partial'] = bool(record.get('partial')) or not record.get('complete', True)
       return metrics
 
-  def _save_trace(self, route_id: str, manifest: dict, points: list) -> None:
+  def recording_endpoints(self, route_ids) -> dict:
+    """Start and end coordinates already analyzed for each route, for offline favorite-place matching."""
+    with self._lock:
+      return {identifier: list(self._records[identifier]['endpoints']) for identifier in route_ids
+              if identifier in self._records and self._records[identifier].get('endpoints') is not None}
+
+  def _save_trace(self, route_id: str, manifest: dict, points: list, *, events=(), segments=None) -> None:
     from openpilot.starpilot.galaxy.gps_trace import encode
     try:
-      self.traces.save(route_id, manifest, encode(points))
+      self.traces.save(route_id, manifest, encode(points, events), segments=segments)
     except (OSError, ValueError, TypeError):
       pass  # the map reads the logs instead; statistics are unaffected
 

@@ -287,13 +287,25 @@ globalThis.clearTimeout = savedClearTimeout
 // Dom-style library filtering, duration ordering, and fallback camera selection.
 assert.equal(routeMatchesSearch({ ...history.routes[0], displayName: "Café trip" }, "cafe TRIP"), true)
 assert.equal(routeMatchesSearch(history.routes[0], "missing drive"), false)
-const short = { ...history.routes[0], routeId: "0000021f--371eaf116b", segmentCount: 1, segments: history.routes[0].segments.slice(0, 1) }
-const library = { data: { routes: [short, history.routes[0]] }, sortOrder: "longest", preservedOnly: false, query: "" }
+const short = { ...history.routes[0], routeId: "0000021f--371eaf116b", segmentCount: 1, segments: history.routes[0].segments.slice(0, 1),
+  stats: { distanceMeters: 400, movingSeconds: 45, maxSpeedMps: 14 } }
+const longerAnalyzed = { ...history.routes[0], stats: { distanceMeters: 5000, movingSeconds: 300, maxSpeedMps: 28, placeLabel: "Home → Work" } }
+const unanalyzed = { ...history.routes[0], routeId: "00000220--371eaf116b", startTime: 9999999999 }
+const library = { data: { routes: [short, longerAnalyzed], isMetric: false }, sortOrder: "longest", preservedOnly: false, hideShort: false, query: "" }
 assert.equal(LocalRecordingsPage.computed.routeCards.call(library)[0].segmentCount, 2)
 library.sortOrder = "shortest"
 assert.equal(LocalRecordingsPage.computed.routeCards.call(library)[0].segmentCount, 1)
 library.preservedOnly = true
 assert.equal(LocalRecordingsPage.computed.routeCards.call(library).length, 0)
+library.preservedOnly = false
+library.hideShort = true
+library.sortOrder = "newest"
+assert.deepEqual(LocalRecordingsPage.computed.routeCards.call({ ...library, data: { routes: [short, longerAnalyzed, unanalyzed] } }).map(r => r.routeId),
+  [unanalyzed.routeId, longerAnalyzed.routeId])
+for (const mode of ["distance", "moving", "speed"]) {
+  const sorted = LocalRecordingsPage.computed.routeCards.call({ data: { routes: [unanalyzed, short, longerAnalyzed] }, sortOrder: mode, preservedOnly: false, hideShort: false, query: "" })
+  assert.deepEqual(sorted.map(r => r.routeId), [longerAnalyzed.routeId, short.routeId, unanalyzed.routeId], mode)
+}
 // List entry points carry the chosen mode into the same route workspace.
 const navigation = { go(path) { this.path = path } }
 const priorWindow = globalThis.window

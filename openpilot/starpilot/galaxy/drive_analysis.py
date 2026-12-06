@@ -16,7 +16,7 @@ import time
 from openpilot.starpilot.flm.local_logs import DIR_FLAGS, FILE_FLAGS, MAX_COMPRESSED_BYTES, LocalLogUnavailable
 from openpilot.starpilot.flm.log_decode import LogDecodeCancelled, LogDecodeError, decode_segment
 from openpilot.starpilot.galaxy.lateral_stats import ControlSamples, aol_statistics
-from openpilot.starpilot.galaxy.gps_trace import segment_points
+from openpilot.starpilot.galaxy.gps_trace import resolve_segments, segment_scan
 from openpilot.starpilot.galaxy.drive_history import MAX_ROOT_ENTRIES, MAX_SEGMENT_ENTRIES, MAX_STATS_SEGMENTS_PER_ROUTE, SEGMENT_NAME
 from openpilot.starpilot.models.catalog import model_entries
 from openpilot.starpilot.models.receipt import logged_model_load
@@ -29,7 +29,7 @@ MAX_SPEED_MPS = 70.0
 # Route bytes are processed one bounded segment at a time, never concatenated.
 # Admit long recordings above the old 256 MiB cap without unbounded offroad work.
 MAX_ROUTE_COMPRESSED_BYTES = 1024 * 1024 * 1024
-ANALYSIS_VERSION = 11  # 9: top speed; 10: saved GPS trace; 11: moving time
+ANALYSIS_VERSION = 12  # 9: top speed; 10: saved GPS trace; 11: moving time; 12: trace events, endpoints & gap fix
 TOP_SPEED_HOLD_S = 1.0
 MOVING_MPS = 0.5  # ~1 mph: slower is sitting still (parked, on a lift, waiting), not driving
 MAX_MODEL_METADATA_SECONDS = 4.0
@@ -389,7 +389,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
     control_samples = ControlSamples()
     distance = engaged = moving = 0.0
     top_speed = SustainedMax()
-    trace_points: list[tuple] = []
+    trace_scans: list[tuple[int | None, dict | None]] = []
     car_pairs = state_pairs = 0
     coverage_gap = False
     end_of_route = False
@@ -429,8 +429,9 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
         # damaged frame, and never bridge a missing interior segment.
         omitted_tail = True
         break
-      # the route map's GPS, from the same decode (gpsLocation, carControl and selfdriveState are retained)
-      trace_points.extend((*point, index) for point in segment_points(events))
+      # the route map's GPS, from the same decode (gpsLocation, carControl, selfdriveState and onroadEvents are retained)
+      segment_number = route['segments'][index].get('number', index)
+      trace_scans.append((segment_number if type(segment_number) is int else index, segment_scan(events)))
       segment_end = False
       for event in events:
         if not allowed():
@@ -564,8 +565,6 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
       result['movingSeconds'] = round(min(moving, duration), 3)
     if top_speed.value is not None:
       result['maxSpeedMps'] = round(top_speed.value, 2)
-    if trace_points:
-      result['tracePoints'] = trace_points
     if state_pairs and not coverage_gap:
       result['engagedSeconds'] = round(min(engaged, duration), 3)
       result['engagedPercent'] = round(min(engaged, duration) / duration * 100, 1)
@@ -587,6 +586,14 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
     result['partial'] = not result['complete']
     if result['partial']:
       result['reason'] = 'Recorded portion only; final segment unreadable' if omitted_tail else 'End of route was not recorded'
+    trace_points, trace_events = resolve_segments(trace_scans)
+    if trace_points:
+      result['tracePoints'] = trace_points
+      result['traceEvents'] = trace_events
+      result['analyzedSegments'] = list(names[:len(trace_scans)])
+      end_lat = round(trace_points[-1][1], 5) if result['complete'] else None
+      end_lon = round(trace_points[-1][2], 5) if result['complete'] else None
+      result['endpoints'] = [round(trace_points[0][1], 5), round(trace_points[0][2], 5), end_lat, end_lon]
     return result
   except (_Incomplete, LocalLogUnavailable, LogDecodeError, OSError, ValueError) as error:
     result['reason'] = str(error) or 'Route analysis unavailable'

@@ -17,12 +17,13 @@ import time
 from openpilot.starpilot.flm.log_decode import LogDecodeError, decode_segment
 from openpilot.starpilot.galaxy.drive_analysis import _closed_source, _Incomplete
 from openpilot.starpilot.galaxy.gps_trace import (MAX_POINTS, STATE_ENGAGED, STATE_MANUAL, STATE_STEERING,  # noqa: F401
-                                                  TRACE_VERSION, encode, segment_points, thin)  # re-exported for callers
+                                                  TRACE_VERSION, encode, resolve_segments, segment_points,
+                                                  segment_scan, thin)  # re-exported for callers
 
 MAX_SEGMENTS = 512
 CACHE_SEGMENTS = 2048
 REQUEST_BUDGET_S = 6.0     # decoding per request; the page asks again for the rest
-RETAIN = frozenset(('gpsLocation', 'gpsLocationExternal', 'carControl', 'selfdriveState'))
+RETAIN = frozenset(('gpsLocation', 'gpsLocationExternal', 'carControl', 'selfdriveState', 'onroadEvents'))
 
 
 class RouteTraceUnavailable(Exception):
@@ -64,11 +65,11 @@ class RouteTrace:
       with _closed_source(self.root, name, files, lambda: self.decode_allowed()) as (data, codec, current, evidence):
         key = (name, evidence[2], evidence[3])
         events = decode_segment(data, codec, cancelled=lambda: not self.decode_allowed(), retain=RETAIN)
-        points = segment_points(events)
+        scan = segment_scan(events)
         if not current():
           return None, True
-      self._store(key, points)
-      return points, False
+      self._store(key, scan)
+      return scan, False
     except (_Incomplete, LogDecodeError):
       if not self.decode_allowed():
         return None, True
@@ -81,21 +82,23 @@ class RouteTrace:
       raise RouteTraceUnavailable('Invalid route')
     may_decode = bool(self.decode_allowed())
     deadline = self.clock() + REQUEST_BUDGET_S
-    points: list[tuple] = []
+    scans: list[tuple[int | None, dict | None]] = []
     pending = unavailable = 0
     for segment in sorted(segments, key=lambda item: item.get('number') or 0):
+      number = segment.get('number')
       name, files = segment.get('segmentName'), segment.get('files')
       if type(name) is not str or not isinstance(files, dict) or not (files.get('qlog') or files.get('rlog')):
         unavailable += 1
+        scans.append((number, None))
         continue
       found, later = self._segment(name, files, may_decode=may_decode, deadline=deadline)
       if found is None:
         pending += later
         unavailable += not later
-      else:
-        points.extend((*point, segment.get('number')) for point in found)
+      scans.append((number, found))
+    points, events = resolve_segments(scans)
     return {
-      'schemaVersion': TRACE_VERSION, 'routeId': route_id, **encode(points), 'source': 'live',
+      'schemaVersion': TRACE_VERSION, 'routeId': route_id, **encode(points, events), 'source': 'live',
       'segments': len(segments), 'pending': pending, 'unavailable': unavailable,
       'complete': pending == 0,
       'waitingForParked': pending > 0 and not may_decode,

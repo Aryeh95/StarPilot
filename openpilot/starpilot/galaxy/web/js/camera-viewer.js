@@ -7,7 +7,7 @@ export const CameraViewer = {
   props: { segment: { type: Object, required: true }, camera: { type: String, required: true },
     unauthorized: { type: Function, required: true } },
   emits: ["ended"],
-  data: () => ({ generation: 0, error: "", hidden: globalThis.document?.hidden === true }),
+  data: () => ({ generation: 0, error: "", hidden: globalThis.document?.hidden === true, pendingSeek: null }),
   computed: { url() { return !this.hidden && this.segment.files[this.camera] ? recordingUrl(this.segment.segmentName, this.camera) : null } },
   watch: { url() { this.retire() } },
   mounted() {
@@ -17,8 +17,26 @@ export const CameraViewer = {
   beforeUnmount() { document.removeEventListener("visibilitychange", this.visibility); this.retire() },
   methods: {
     pause() { this.$refs.video?.pause() },
+    seekTo(seconds) {
+      if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return
+      const video = this.$refs.video
+      if (video && video.readyState >= 1) {
+        const cap = Number.isFinite(video.duration) && video.duration > 0 ? Math.max(0, video.duration - 0.25) : seconds
+        video.currentTime = Math.min(seconds, cap)
+        this.pendingSeek = null
+      } else {
+        this.pendingSeek = seconds
+      }
+    },
+    applyPendingSeek(event) {
+      if (this.pendingSeek === null || event?.currentTarget !== this.$refs.video) return
+      const target = this.pendingSeek
+      this.pendingSeek = null
+      this.seekTo(target)
+    },
     retire() {
       this.generation++
+      this.pendingSeek = null
       this.sessionProbe?.abort(); this.sessionProbe = null
       this.pause(); this.$refs.video?.removeAttribute("src"); this.$refs.video?.load()
       this.error = ""
@@ -45,7 +63,7 @@ export const CameraViewer = {
     },
   },
   template: `<div class="gx-route-workspace__camera">
-    <video v-if="url" :key="generation" ref="video" :data-player-generation="generation" controls playsinline autoplay preload="metadata" :src="url" aria-label="Recorded camera footage" @error="videoError($event)" @ended="$emit('ended')"></video>
+    <video v-if="url" :key="generation" ref="video" :data-player-generation="generation" controls playsinline autoplay preload="metadata" :src="url" aria-label="Recorded camera footage" @loadedmetadata="applyPendingSeek($event)" @error="videoError($event)" @ended="$emit('ended')"></video>
     <GxState v-else class="gx-route-workspace__empty">{{ hidden ? 'Playback paused while Galaxy is in the background.' : 'This camera is not saved for this segment. Choose another camera or segment.' }}</GxState>
     <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>
   </div>`,

@@ -1915,8 +1915,12 @@ progress { max-width: 100%; accent-color: var(--primary); }
 /* Route map: a saved drive's GPS trace on the navigation map */
 .gx-route-map__map { margin-bottom:10px; }
 .gx-route-map__map canvas { height:clamp(280px,48vh,520px); }
+.gx-route-map__toolbar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; justify-content:space-between; margin-bottom:10px; }
 .gx-route-map__legend { display:flex; flex-wrap:wrap; gap:6px 16px; list-style:none; margin:0 0 8px; padding:0; font-size:.85rem; align-items:center; }
 .gx-route-map__legend li { display:flex; align-items:center; gap:6px; }
+.gx-route-map__events { display:flex; flex-wrap:wrap; gap:6px 8px; margin:0 0 8px; }
+.gx-route-map__chip { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px; border:1px solid var(--border-subtle, rgba(255,255,255,.14)); background:var(--surface-2, rgba(255,255,255,.06)); color:inherit; font:inherit; font-size:.8rem; cursor:pointer; }
+.gx-route-map__chip[aria-pressed="true"] { border-color:#ffb224; background:rgba(255,178,36,.16); }
 .gx-route-map__swatch { display:inline-block; width:18px; height:5px; border-radius:3px; }
 .gx-route-map__swatch--dot { width:10px; height:10px; border-radius:50%; border:2px solid #fff; }
 .gx-route-map__point { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; justify-content:space-between; padding:8px 0; }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { TRACE_STATES, traceUrl, validTrace, traceRuns, nearestPoint, formatElapsed, formatSpeed, traceDistance }
+import { TRACE_STATES, EVENT_TYPES, traceUrl, validTrace, traceRuns, speedRuns, peakSpeedIndex,
+  segmentSliceRuns, segmentOffsetSeconds, nearestPoint, formatElapsed, formatSpeed, traceDistance, buildGpx }
   from "../web/js/route-trace.js"
 
 // [latitude, longitude, seconds, speed, state, segment]
@@ -28,7 +29,35 @@ assert.deepEqual(traceRuns([p(0, 0)], []), [])  // a single point draws nothing
 
 assert.equal(nearestPoint(points, { latitude: 41 + 19 / 111320, longitude: -74 }, 5), 2)
 assert.equal(nearestPoint(points, { latitude: 41 + 260 / 111320, longitude: -74 }, 5), -1)
+assert.equal(nearestPoint(points, { latitude: 41 + 260 / 111320, longitude: -74 }, 5, [4]), -1)
 assert.equal(nearestPoint([], { latitude: 41, longitude: -74 }, 5), -1)
+// segment-projection hit-testing hits between strided highway vertices without bridging gaps
+const highway = [[41, -74, 0, 30, 2, 0], [41 + 150 / 111320, -74, 5, 32, 2, 0]]
+assert.equal(nearestPoint(highway, { latitude: 41 + 70 / 111320, longitude: -74 }, 5, []), 0)
+assert.equal(nearestPoint(highway, { latitude: 41 + 85 / 111320, longitude: -74 }, 5, []), 1)
+assert.equal(nearestPoint(highway, { latitude: 41 + 70 / 111320, longitude: -74 }, 5, [1]), -1)
+
+// events validation, speed bands, segment offsets, and GPX export
+assert.equal(EVENT_TYPES.length, 4)
+assert.ok(validTrace({ ...good, events: [[41, -74, 12.5, "bookmark", 0], [41.01, -74, 44.0, "takeover", 0]] }))
+assert.equal(validTrace({ ...good, events: [[41, -74, 12.5, "unknownKind", 0]] }), false)
+
+const variedSpeed = [[41, -74, 0, 5, 0, 10], [41.001, -74, 20, 15, 2, 10], [41.003, -74, 60, 33, 2, 11], [41.005, -74, 78, 28, 2, 11]]
+assert.equal(peakSpeedIndex(variedSpeed), 2)
+assert.equal(speedRuns(variedSpeed, [], false).length, 3)
+assert.equal(segmentOffsetSeconds(variedSpeed, 10, 20), 20)
+assert.equal(segmentOffsetSeconds(variedSpeed, 11, 78), 18)
+assert.equal(segmentSliceRuns(variedSpeed, [], 11).length, 1)
+
+const gpx = buildGpx({
+  points: [[41, -74, 0, 12.3, 0, 0], [41.001, -74, 10, 20.5, 2, 0], [41.01, -74, 50, 18.0, 2, 1]],
+  breaks: [2],
+  events: [[41.001, -74, 10, "bookmark", 0]],
+}, { routeId: "00000042--abcdef1234", startTime: 1700000000, title: "Home & Work <Test>" })
+assert.match(gpx, /<name>Home &amp; Work &lt;Test&gt;<\/name>/)
+assert.match(gpx, /<wpt lat="41\.001" lon="-74"><name>Bookmark<\/name><time>2023-11-14T22:13:30\.000Z<\/time><\/wpt>/)
+assert.equal(gpx.match(/<trkseg>/g)?.length, 2)
+assert.match(gpx, /<speed>20\.5<\/speed><state>steering<\/state>/)
 
 assert.equal(formatElapsed(0), "0:00")
 assert.equal(formatElapsed(65.4), "1:05")

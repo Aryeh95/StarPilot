@@ -49,6 +49,8 @@ NETWORK_TYPE = {0: "gsm", 1: "gsm", 3: "gsm", 8: "gsm",
                 11: "nr", 12: "nr", 13: "nr"}
 
 DIAL_CID = 1
+RADIO_OFF_CHECK_S = 60.0  # how often a parked, radio-off modem is asked whether it is still off
+NETWORK_PREFS = "galaxy/network.json"  # under the StarPilot storage root, written by Galaxy's Networks page
 
 PPPD_CMD = [
   "sudo", "pppd", PPP_PORT, "460800", "noauth", "nodetach", "noipdefault", "usepeerdns",
@@ -124,6 +126,7 @@ class State(Enum):
   CONNECTING = "CONNECTING"
   CONNECTED = "CONNECTED"
   DISCONNECTING = "DISCONNECTING"
+  RADIO_OFF = "RADIO_OFF"
 
 
 STATE_WAIT = 1.0  # seconds to wait after each state handler returns
@@ -233,6 +236,7 @@ class Modem:
     self._modem_restarting = False
     self._apn = ""  # blank = network-provided via PCO
     self._roaming_allowed = True
+    self._radio_off_confirmed_at: float | None = None
     self.running = True
     self.S = INITIAL_STATE.copy()
 
@@ -266,6 +270,31 @@ class Modem:
   def _is_cellular_disabled(self) -> bool:
     # data only: the modem stays registered and the SIM is left alone
     return self._read_param("CellularDisabled") == "1"
+
+  @staticmethod
+  def _radio_off_preferred() -> bool:
+    """Galaxy's Networks page choice to switch the cellular radio off while parked. Unreadable means on."""
+    try:
+      from openpilot.starpilot.storage import starpilot_storage_root
+      with open(starpilot_storage_root() / NETWORK_PREFS) as f:
+        raw = f.read(4097)
+      if len(raw) > 4096:
+        return False
+      value = json.loads(raw)
+    except (OSError, ValueError):
+      return False
+    return type(value) is dict and value.get("cellularRadioParked") is False
+
+  def _radio_off_wanted(self) -> bool:
+    # GPS comes from this modem and only runs while driving, so the radio goes off only while parked
+    return self._read_param("IsOffroad") == "1" and self._radio_off_preferred()
+
+  def _cfun(self) -> int | None:
+    v = self._atv("AT+CFUN?", "+CFUN:")
+    try:
+      return int(v.split(",")[0]) if v else None
+    except ValueError:
+      return None
 
   def _publish_state(self, **kwargs):
     self.S.update(kwargs)
@@ -418,6 +447,10 @@ class Modem:
 
     self._sim_change = False  # clear since we just re-read identity with the new SIM
     self._publish_state(**identity)
+    if self._radio_off_wanted():
+      return State.RADIO_OFF
+    if self._cfun() == 4:
+      self._at("AT+CFUN=1")  # left off by an earlier parked session
     return State.SEARCHING
 
   def _read_identity(self):
@@ -442,6 +475,8 @@ class Modem:
     return {"imei": imei, "iccid": iccid, "mcc_mnc": mcc_mnc, "modem_version": modem_version}
 
   def _do_searching(self):
+    if self._radio_off_wanted():
+      return State.RADIO_OFF
     new_roaming = self._is_roaming_allowed()
     if new_roaming != self._roaming_allowed:
       logging.info(f"roaming changed: {self._roaming_allowed} -> {new_roaming}")
@@ -468,6 +503,30 @@ class Modem:
     if reg != self.S.get("registration"):
       self._publish_state(registration=reg)
     return self._searching_idle()
+
+  def _do_radio_off(self):
+    """Parked with the radio off: no network search, no SIM polling, one AT check a minute."""
+    if not os.path.exists(AT_PORT):
+      self._radio_off_confirmed_at = None
+      return State.DISCONNECTING
+    if not self._radio_off_wanted():
+      self._at("AT+CFUN=1")
+      self._radio_off_confirmed_at = None
+      logging.info("cellular radio back on")
+      return State.SEARCHING
+    now = time.monotonic()
+    if self._radio_off_confirmed_at is None or not 0 <= now - self._radio_off_confirmed_at < RADIO_OFF_CHECK_S:
+      if self._cfun() != 4:
+        self._at("AT+CFUN=4")  # RF off; the module, SIM and USB stay up
+      if self._cfun() == 4:
+        if self._radio_off_confirmed_at is None:
+          logging.info("cellular radio off while parked")
+        self._radio_off_confirmed_at = now
+        self._publish_state(registration="radio_off", connected=False, ip_address="", signal_strength=0, signal_quality=0,
+                            network_type="unknown", operator="", band="", channel=0, extra="")
+      else:
+        self._radio_off_confirmed_at = None  # try again next pass
+    return State.RADIO_OFF
 
   def _searching_idle(self):
     if self._sim_change or not os.path.exists(AT_PORT):
@@ -508,10 +567,13 @@ class Modem:
     if self._is_cellular_disabled():
       logging.info("cellular data disabled")
       return True
+    if self._radio_off_wanted():
+      logging.info("cellular radio switching off while parked")
+      return True
     return False
 
   def _check_iccid(self, state):
-    if state in (State.INITIALIZING, State.DISCONNECTING) or not self.S["iccid"]:
+    if state in (State.INITIALIZING, State.DISCONNECTING, State.RADIO_OFF) or not self.S["iccid"]:
       return
     iccid = (self._atv("AT+QCCID", "+QCCID:") or "").rstrip("F")
     if iccid and iccid != self.S["iccid"]:
@@ -664,6 +726,7 @@ class Modem:
       State.CONNECTING: self._do_connecting,
       State.CONNECTED: self._do_connected,
       State.DISCONNECTING: self._do_disconnecting,
+      State.RADIO_OFF: self._do_radio_off,
     }
 
     while self.running:

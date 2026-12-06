@@ -2,7 +2,8 @@
 
 NetworkManager stays the owner of each saved network; this module only changes Wi-Fi profiles.
 Cellular profiles, the modem and its routes are never touched: cellular data is switched with the
-same CellularDisabled setting the comma's own screen uses.
+same CellularDisabled setting the comma's own screen uses. The choice to switch the cellular radio off while
+parked is saved here as cellularRadioParked and carried out by the modem daemon.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from typing import cast
 from openpilot.starpilot.galaxy import hotspot
 from openpilot.starpilot.galaxy.hotspot import atomic_json, bounded_json
 
-DEFAULT = {'prefer': 'wifi', 'pauseHotspot': False, 'parkedOnly': []}
+DEFAULT = {'prefer': 'wifi', 'pauseHotspot': False, 'parkedOnly': [], 'cellularRadioParked': True}
 CELLULAR_FIRST_METRIC = 2000   # above the modem's own default route (1000), so cellular wins while it is up
 OWN_PROFILES = ('starpilot-starport',)
 UUID = re.compile(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
@@ -52,8 +53,11 @@ def split_terse(line: str, count: int) -> list[str]:
 
 
 def validate_prefs(value) -> dict:
+  if type(value) is dict and set(value) == set(DEFAULT) - {'cellularRadioParked'}:
+    value = {**value, 'cellularRadioParked': True}  # saved before the radio choice existed
   if (type(value) is not dict or set(value) != set(DEFAULT) or value['prefer'] not in ('wifi', 'cellular') or
-      type(value['pauseHotspot']) is not bool or type(value['parkedOnly']) is not list or len(value['parkedOnly']) > MAX_NETWORKS or
+      type(value['pauseHotspot']) is not bool or type(value['cellularRadioParked']) is not bool or
+      type(value['parkedOnly']) is not list or len(value['parkedOnly']) > MAX_NETWORKS or
       any(type(item) is not str or not UUID.fullmatch(item) for item in value['parkedOnly'])):
     raise ValueError('Invalid network preferences')
   return {**value, 'parkedOnly': sorted(set(cast(list[str], value['parkedOnly'])))}
@@ -212,12 +216,14 @@ def apply_preference(root=None, cli: NetworkManagerCli | None = None) -> int:
   return changed
 
 
-def cellular_status(params) -> dict:
-  status = {'enabled': not params.get_bool('CellularDisabled'), 'connected': False, 'type': '', 'operator': ''}
+def cellular_status(params, prefs=None) -> dict:
+  radio = (prefs or DEFAULT)['cellularRadioParked']
+  status = {'enabled': not params.get_bool('CellularDisabled'), 'connected': False, 'type': '', 'operator': '',
+            'radioWhileParked': radio, 'radioOff': False}
   try:
     modem = json.loads(MODEM_STATE.read_text())
     status.update(connected=modem.get('connected') is True, type=str(modem.get('network_type') or '')[:12],
-                  operator=str(modem.get('operator') or '')[:40])
+                  operator=str(modem.get('operator') or '')[:40], radioOff=modem.get('state') == 'RADIO_OFF')
   except (OSError, ValueError, AttributeError):
     pass
   return status
@@ -260,7 +266,7 @@ class NetworkSettings:
                 {'whileDriving': row['uuid'] not in prefs['parkedOnly']} for row in saved_rows]
     available = [row for row in getattr(self.cli, 'last_available', ()) if row['ssid'] not in saved_names]
     return {'version': 1, 'editable': bool(parked), 'prefer': prefs['prefer'], 'pauseHotspot': prefs['pauseHotspot'],
-            'cellular': cellular_status(self.params), 'link': self.link(), 'networks': networks, 'available': available,
+            'cellular': cellular_status(self.params, prefs), 'link': self.link(), 'networks': networks, 'available': available,
             'lastJoin': self._last_join()}
 
   def _last_join(self) -> dict | None:
@@ -402,6 +408,8 @@ class NetworkSettings:
         self._save_prefs({**prefs, 'pauseHotspot': payload['value']})
       elif action == 'cellular' and set(payload) == {'action', 'value'} and type(payload['value']) is bool:
         self.params.put_bool('CellularDisabled', not payload['value'])
+      elif action == 'cellularRadio' and set(payload) == {'action', 'value'} and type(payload['value']) is bool:
+        self._save_prefs({**prefs, 'cellularRadioParked': payload['value']})
       else:
         raise ValueError('Invalid network change')
       return self.snapshot(permitted(), fresh=True)

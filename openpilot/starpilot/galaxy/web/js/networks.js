@@ -17,6 +17,7 @@ const LINKS = { wifi: 'Wi-Fi', cellular: 'Cellular', none: 'Offline', other: 'Ot
 export function validNetworks(value) {
   return value?.version === 1 && typeof value.editable === 'boolean' && ['wifi', 'cellular'].includes(value.prefer) &&
     typeof value.pauseHotspot === 'boolean' && typeof value.cellular?.enabled === 'boolean' &&
+    (value.cellular.radioWhileParked === undefined || typeof value.cellular.radioWhileParked === 'boolean') &&
     typeof value.link?.link === 'string' && Array.isArray(value.networks) && value.networks.every(network =>
       /^[0-9a-f-]{36}$/.test(network.uuid) && typeof network.name === 'string' && typeof network.autoJoin === 'boolean' &&
       typeof network.whileDriving === 'boolean' && typeof network.connected === 'boolean' && METERED.includes(network.metered)) &&
@@ -58,7 +59,14 @@ export const NetworksPage = {
     cellularDetail() {
       const cellular = this.snapshot.cellular
       if (!cellular.enabled) return 'Off · comma goes online over Wi-Fi only.'
+      if (cellular.radioOff) return 'Radio off while parked.'
       return cellular.connected ? `Connected${cellular.operator ? ' to ' + cellular.operator : ''}${cellular.type ? ' (' + cellular.type.toUpperCase() + ')' : ''}.` : 'Not connected right now.'
+    },
+    radioDetail() {
+      const cellular = this.snapshot.cellular
+      return cellular.radioWhileParked !== false
+        ? 'Keeps searching for a network while parked. Off saves power when you don’t use cellular.'
+        : `Off while parked${cellular.radioOff ? ' (off now)' : ''}. Back on for drives, since GPS shares the modem.`
     },
   },
   mounted() { this.start() },
@@ -200,6 +208,8 @@ export const NetworksPage = {
           :busy="busy" :disabled="!snapshot.editable" :save-value="(index, value) => send({ action: 'prefer', value: value === 'Cellular' ? 'cellular' : 'wifi' })" />
         <GalaxySettingRow :row="switchRow('Cellular data', snapshot.cellular.enabled, cellularDetail)" :index="1"
           :busy="busy" :disabled="!snapshot.editable" :save-value="(index, value) => send({ action: 'cellular', value: value === 'On' })" />
+        <GalaxySettingRow v-if="snapshot.cellular.radioWhileParked !== undefined" :row="switchRow('Cellular radio while parked', snapshot.cellular.radioWhileParked, radioDetail)" :index="2"
+          :busy="busy" :disabled="!snapshot.editable" :save-value="(index, value) => send({ action: 'cellularRadio', value: value === 'On' })" />
       </section>
     </template>
     <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>

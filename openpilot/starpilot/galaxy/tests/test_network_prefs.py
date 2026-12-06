@@ -114,6 +114,24 @@ def test_cellular_switch_uses_the_existing_setting_and_changes_need_park(tmp_pat
   assert changes(calls) == [] and network_prefs.read_prefs(tmp_path)['pauseHotspot'] is False
 
 
+def test_cellular_radio_choice_is_saved_and_older_preferences_still_load(tmp_path, monkeypatch):
+  network_prefs.atomic_json(network_prefs.prefs_path(tmp_path), {'prefer': 'cellular', 'pauseHotspot': True, 'parkedOnly': []})
+  assert network_prefs.read_prefs(tmp_path) == {'prefer': 'cellular', 'pauseHotspot': True, 'parkedOnly': [], 'cellularRadioParked': True}
+  state = tmp_path / 'modem'
+  state.write_text('{"state": "RADIO_OFF", "connected": false}')
+  monkeypatch.setattr(network_prefs, 'MODEM_STATE', state)
+  calls = []
+  made, _ = settings(tmp_path, calls)
+  snapshot = made.apply({'action': 'cellularRadio', 'value': False}, lambda: True)
+  assert snapshot['cellular']['radioWhileParked'] is False and snapshot['cellular']['radioOff'] is True
+  assert network_prefs.read_prefs(tmp_path)['prefer'] == 'cellular'  # other choices kept
+  with pytest.raises(ValueError):
+    made.apply({'action': 'cellularRadio', 'value': 'off'}, lambda: True)
+  with pytest.raises(PermissionError):
+    made.apply({'action': 'cellularRadio', 'value': True}, lambda: False)
+  assert changes(calls) == []
+
+
 def test_scan_join_connect_and_forget(tmp_path):
   calls = []
 

@@ -77,12 +77,43 @@ def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
 
 
+_saved_vehicle: tuple[bytes | None, object] = (None, None)
+
+
+def _parked_vehicle(params: Params, CP: car.CarParams):
+  """The car Auto Learn's switch belongs to: the manager's CarParams, or the saved copy before any drive since boot."""
+  global _saved_vehicle
+  if CP is not None and str(CP.brand) and str(CP.carFingerprint) and not CP.notCar:
+    return CP
+  from types import SimpleNamespace
+  from openpilot.starpilot.saved_source import read_saved
+  from openpilot.starpilot.schema_cache import inspect_cache
+  try:
+    raw, readable = read_saved(params, 'CarParamsPersistent', 1024 * 1024)
+    if not readable or raw is None:
+      return None
+    if raw != _saved_vehicle[0]:  # parse once per saved value, not on every manager pass
+      inspected = inspect_cache('CarParamsPersistent', raw)
+      vehicle = None
+      if inspected.status == 'valid' and inspected.payload is not None:
+        with car.CarParams.from_bytes(inspected.payload, traversal_limit_in_words=1024 * 1024 // 8) as cp:
+          if not cp.notCar:
+            vehicle = SimpleNamespace(brand=str(cp.brand), carFingerprint=str(cp.carFingerprint))
+      _saved_vehicle = (raw, vehicle)
+    return _saved_vehicle[1]
+  except (AttributeError, OSError, RuntimeError, TypeError, ValueError, OverflowError):
+    return None
+
+
 def steering_learning(started: bool, params: Params, CP: car.CarParams) -> bool:
-  if not started:
-    return True  # Parked route analysis; current preference is checked before any tune write.
+  # Off means off, parked too. Parked analysis used to run regardless and only skipped tune writes; flipping the switch
+  # also changed every saved analysis' fingerprint, so it re-read all recent drives for hours.
   from openpilot.starpilot.lateral.learning_preferences import read_preference
 
-  preference = read_preference(params, CP)
+  vehicle = CP if started else _parked_vehicle(params, CP)
+  if vehicle is None:
+    return False
+  preference = read_preference(params, vehicle)
   return preference.valid and preference.enabled
 
 

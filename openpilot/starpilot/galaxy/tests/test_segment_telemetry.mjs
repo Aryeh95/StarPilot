@@ -18,6 +18,8 @@ const data = { schemaVersion: 1, hz: 10, count, series, alerts: [[1.2, 2.05, "St
 assert.equal(telemetryUrl("00000042--abc|x", 3, "qcamera"), "./api/recordings/segment-telemetry?routeId=00000042--abc%7Cx&segment=3&camera=qcamera")
 assert.ok(validTelemetry(data))
 assert.ok(validTelemetry({ ...data, frames: null }))
+assert.ok(validTelemetry({ ...data, startNs: 5000000000000 }))
+assert.equal(validTelemetry({ ...data, startNs: -1 }), false)
 for (const bad of [null, { ...data, schemaVersion: 2 }, { ...data, hz: 7 }, { ...data, hz: 20 }, { ...data, count: 0 },
   { ...data, series: { ...series, speed: [1] } }, { ...data, series: { ...series, speed: Array(count).fill("x") } },
   { ...data, alerts: [[0, 1]] }, { ...data, frames: ["x"] }, { ...data, frameRate: 30 }]) {

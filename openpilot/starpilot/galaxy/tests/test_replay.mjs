@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { ReplayClient, ReplayViewer, replayableSegment, validReplayStatus, replayTime, replayBufferTime, replaySeekPosition, replaySeekGaps } from '../web/js/replay.js'
+import { ReplayClient, ReplayViewer, replayableSegment, validReplayStatus, replayTime, replayBufferTime, replaySeekPosition, replaySeekGaps,
+  addPositionAnchor, anchoredPosition } from '../web/js/replay.js'
 
 const ownerId = '1'.repeat(32), sessionId = '2'.repeat(32), clientId = '3'.repeat(32)
 const status = { schemaVersion: 1, ownerId, sessionId, state: 'playing', revision: 3, epoch: 2,
@@ -12,6 +13,28 @@ for (const change of [{ position: Infinity }, { end: -1 }, { rate: 4 }, { ownerI
   assert.equal(validReplayStatus({ ...status, ...change }), false)
 }
 assert.equal(replayTime(65), '1:05')
+assert.equal(validReplayStatus({ ...status, routeStartNs: 145732111212127 }), true)
+assert.equal(validReplayStatus({ ...status, routeStartNs: null }), true)
+for (const routeStartNs of [-1, 1.5, '1', 2 ** 60]) assert.equal(validReplayStatus({ ...status, routeStartNs }), false, String(routeStartNs))
+
+// the frame on screen maps to a route position through the batch positions sent with each video fetch
+const anchors = []
+addPositionAnchor(anchors, 0, .4, '30.050,30.400')
+addPositionAnchor(anchors, .4, .8, '30.450,30.800')
+for (const bad of [[.8, .8, '31,31'], [.8, 1.2, '31.2,31'], [.8, 1.2, 'x'], [.8, 1.2, null], [.8, 1.2, '1e3,2e3']]) addPositionAnchor(anchors, ...bad)
+assert.equal(anchors.length, 2)
+assert.equal(anchoredPosition(anchors, 0), 30.05)
+assert.ok(Math.abs(anchoredPosition(anchors, .2) - 30.225) < 1e-9)
+assert.equal(anchoredPosition(anchors, .8), 30.8)
+assert.equal(anchoredPosition(anchors, 1), null)
+assert.equal(anchoredPosition(anchors, NaN), null)
+assert.match(ReplayViewer.template, /<SegmentTelemetry v-if="telemetryOpen" [^>]*:mono-clock="monoClock"[^>]*@seek-log="seekLog"/)
+const viewer = { replay: { routeStartNs: 145732111212127 }, client: { displayedPosition: () => 12.5 }, controlsBusy: false, seeks: [],
+  seek(value) { this.seeks.push(value) } }
+assert.equal(ReplayViewer.methods.monoClock.call(viewer), 145732111212127 + 12.5e9)
+ReplayViewer.methods.seekLog.call(viewer, 145732111212127 + 40e9)
+assert.ok(Math.abs(viewer.seeks[0] - 40) < 1e-6)
+assert.equal(ReplayViewer.methods.monoClock.call({ ...viewer, replay: { routeStartNs: null } }), null)
 assert.match(ReplayViewer.template, /<video/)
 assert.doesNotMatch(ReplayViewer.template, /<img|takeover|recordings\/media/)
 

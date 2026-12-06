@@ -151,7 +151,7 @@ def build(events, *, hz: int) -> dict:
       times[number] = round((captured - start) / 1e9, 3)
     if times:
       frames[camera] = times
-  return {'hz': hz, 'count': count, 'series': series, 'alerts': alerts, 'frames': frames}
+  return {'hz': hz, 'count': count, 'startNs': start, 'series': series, 'alerts': alerts, 'frames': frames}
 
 
 class SegmentTelemetry:
@@ -213,5 +213,5 @@ class SegmentTelemetry:
       raise SegmentTelemetryUnavailable('Driving data needs the segment\'s qlog')
     found, _ = self._read(name, files)
     return {'schemaVersion': SCHEMA_VERSION, 'segmentName': name, 'source': 'qlog',
-            'hz': found['hz'], 'count': found['count'], 'series': found['series'], 'alerts': found['alerts'],
+            'hz': found['hz'], 'count': found['count'], 'startNs': found['startNs'], 'series': found['series'], 'alerts': found['alerts'],
             'camera': camera, 'frameRate': 20, 'frames': found['frames'].get(camera)}

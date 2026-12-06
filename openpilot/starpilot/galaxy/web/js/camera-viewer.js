@@ -1,12 +1,7 @@
 import { GxNotice } from "./notice.js"
 import { GxState } from "./state.js"
 import { recordingUrl } from "./recording-data.js"
-import { SegmentTelemetry } from "./segment-telemetry.js"
-
-const TELEMETRY_KEY = "galaxy.footage.telemetry"
-function telemetryPreference() {
-  try { return localStorage.getItem(TELEMETRY_KEY) !== "0" } catch { return true }
-}
+import { SegmentTelemetry, telemetryPreference, rememberTelemetry } from "./segment-telemetry.js"
 
 export const CameraViewer = {
   components: { GxNotice, GxState, SegmentTelemetry },
@@ -25,7 +20,7 @@ export const CameraViewer = {
     videoElement() { return this.$refs.video || null },
     toggleTelemetry(event) {
       this.telemetryOpen = event.currentTarget.open
-      try { localStorage.setItem(TELEMETRY_KEY, this.telemetryOpen ? "1" : "0") } catch { /* a remembered choice only */ }
+      rememberTelemetry(this.telemetryOpen)
     },
     pause() { this.$refs.video?.pause() },
     seekTo(seconds) {

@@ -618,6 +618,12 @@ def test_complete_segment_mapping_fits_worker_protocol(owner, tmp_path):
   assert len(encoded) > 16384
   value._observe(parse(encoded[4:], MAX_WORKER_STATUS), tmp_path)
   assert value.status['segmentRanges'][-1][0] == 1022
+  assert value.status['routeStartNs'] is None
+  value._observe({**status, 'routeStartNs': 145732111212127}, tmp_path)
+  assert value.status['routeStartNs'] == 145732111212127  # the log clock at position 0, for driving data
+  for bad in (-1, 1.5, 2**60, '145732111212127'):
+    value._observe({**status, 'routeStartNs': bad}, tmp_path)
+    assert value.status['routeStartNs'] is None
   with pytest.raises(Rejected):
     value._observe({**status, 'segmentRanges': [[0, 0, 1]]}, tmp_path)
 

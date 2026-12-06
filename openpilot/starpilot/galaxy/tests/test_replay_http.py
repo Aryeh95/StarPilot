@@ -60,7 +60,9 @@ class ReplayHTTPTest(unittest.TestCase):
         for selected in range(sequence, min(10, sequence + (1 if sequence == 0 else payload.get('count', 1)))):
           path = self.media / ('init.mp4' if selected == 0 else f'{selected}.m4s')
           rows.append({'mediaPath': str(self.path_override or path), 'length': path.stat().st_size,
-                       'epoch': payload['epoch'], 'sequence': selected})
+                       'epoch': payload['epoch'], 'sequence': selected,
+                       'firstPosition': None if selected == 0 else 30 + selected * .05,
+                       'lastPosition': None if selected == 0 else 30 + selected * .05})
         result = rows[0] if sequence == 0 or payload.get('count', 1) == 1 else {'fragments': rows}
         return {'ok': True, 'result': result}
       return {'ok': True, 'result': {'schemaVersion': 1, 'ownerId': OWNER, 'sessionId': SESSION,
@@ -226,12 +228,14 @@ class ReplayHTTPTest(unittest.TestCase):
     self.assertEqual(headers['Content-Type'], 'video/mp4')
     self.assertEqual(headers['X-Replay-Epoch'], '1')
     self.assertEqual(headers['Cache-Control'], 'no-store')
+    self.assertNotIn('X-Replay-Positions', headers)  # the initialization segment shows no frame
     self.calls.clear()
     status, body, headers = self.request(path + '1', cookie=cookie)
     self.assertEqual([call.get('count', 1) for call in self.calls if call['op'] == 'media'], [8, 1])
     self.assertEqual(status, 200)
     self.assertEqual(body, b''.join(f'fragment-{number}'.encode() for number in range(1, 9)))
     self.assertEqual(headers['X-Replay-Next-Sequence'], '9')
+    self.assertEqual(headers['X-Replay-Positions'], '30.050,30.400')  # first and last frame of the batch
     self.assertEqual(self.request(path + '10', cookie=cookie)[0], 202)
     self.path_override = self.root / 'access' / 'secret'
     status, body, _ = self.request(path + '0', cookie=cookie)

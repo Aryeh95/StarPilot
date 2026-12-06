@@ -185,7 +185,7 @@ class ReplayOwner:
     return {'schemaVersion': 1, 'ownerId': self.owner_id, 'sessionId': None, 'state': 'idle', 'routeId': None,
             'profile': self.profile, 'revision': 0, 'epoch': 0, 'position': 0.0, 'start': 0.0, 'end': 0.0,
             'rate': 1.0, 'paused': True, 'errorCode': error, 'sourceWarnings': [], 'seekRanges': [], 'segmentRanges': [],
-            'frameReady': False, 'mediaReady': False, 'timelineState': 'unavailable'}
+            'frameReady': False, 'mediaReady': False, 'timelineState': 'unavailable', 'routeStartNs': None}
 
   def _snapshot(self, client=None):
     result = dict(self.status)
@@ -513,6 +513,8 @@ class ReplayOwner:
           segments and (len(segments) != len(ranges) or len({item[0] for item in segments}) != len(segments))):
         raise Rejected('worker_failed')
       self.status['segmentRanges'] = segments
+      origin = value.get('routeStartNs')
+      self.status['routeStartNs'] = origin if type(origin) is int and 0 < origin < 2**53 else None
       if not self.timeline_checked:
         phase = value.get('timelineState', 'unavailable')
         self.status['timelineState'] = phase if phase in ('loading', 'ready', 'unavailable') else 'unavailable'

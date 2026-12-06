@@ -9,6 +9,14 @@ export const WINDOW_BEFORE = 15, WINDOW_AFTER = 5
 const finite = value => typeof value === "number" && Number.isFinite(value)
 const STATE_LABELS = ["Driver", "Engaged", "Steering"]
 
+const PREFERENCE = "galaxy.footage.telemetry"
+export function telemetryPreference() {
+  try { return localStorage.getItem(PREFERENCE) !== "0" } catch { return true }
+}
+export function rememberTelemetry(open) {
+  try { localStorage.setItem(PREFERENCE, open ? "1" : "0") } catch { /* a remembered choice only */ }
+}
+
 export const telemetryUrl = (routeId, segment, camera) =>
   `./api/recordings/segment-telemetry?routeId=${encodeURIComponent(routeId)}&segment=${segment}&camera=${encodeURIComponent(camera)}`
 
@@ -16,7 +24,7 @@ export function validTelemetry(data) {
   if (data?.schemaVersion !== 1 || data.hz !== 10 || !Number.isSafeInteger(data.count) || data.count < 1 ||
     data.count > 90 * data.hz || !data.series || typeof data.series !== "object" || !Array.isArray(data.alerts) ||
     !(data.frames === null || Array.isArray(data.frames) && data.frames.length <= 2400 && data.frames.every(t => t === null || finite(t))) ||
-    data.frameRate !== 20) return false
+    data.frameRate !== 20 || !(data.startNs === undefined || Number.isSafeInteger(data.startNs) && data.startNs > 0)) return false
   return SERIES.every(name => Array.isArray(data.series[name]) && data.series[name].length === data.count &&
     data.series[name].every(value => value === null || finite(value))) &&
     data.alerts.every(row => Array.isArray(row) && row.length === 3 && finite(row[0]) && finite(row[1]) && typeof row[2] === "string")
@@ -158,8 +166,9 @@ export function drawTelemetry(canvas, data, seconds, scales, dpr = globalThis.de
 export const SegmentTelemetry = {
   components: { GxNotice },
   props: { routeId: { type: String, required: true }, segment: { type: Object, required: true }, camera: { type: String, required: true },
-    video: { type: Function, required: true }, unauthorized: { type: Function, required: true } },
-  emits: ["seek"],
+    // footage passes its video element; Replay with UI passes the log clock (ns) of the frame on screen instead
+    video: { type: Function, default: null }, monoClock: { type: Function, default: null }, unauthorized: { type: Function, required: true } },
+  emits: ["seek", "seek-log"],
   data: () => ({ status: "loading", error: "", data: null, index: -1, seconds: null, isMetric: false }),
   computed: {
     key() { return `${this.routeId}/${this.segment.number}/${this.camera}` },
@@ -190,9 +199,18 @@ export const SegmentTelemetry = {
     },
     tick() {
       this.frame = requestAnimationFrame(() => this.tick())
-      const video = this.video(), canvas = this.$refs.chart
-      if (!this.data || !video || !canvas) return
-      const seconds = logTime(this.data, video.currentTime), width = canvas.clientWidth
+      const canvas = this.$refs.chart
+      if (!this.data || !canvas) return
+      let seconds = null
+      if (this.monoClock) {
+        const mono = this.monoClock()
+        if (finite(mono) && Number.isSafeInteger(this.data.startNs)) seconds = (mono - this.data.startNs) / 1e9
+      } else {
+        const video = this.video?.()
+        if (video) seconds = logTime(this.data, video.currentTime)
+      }
+      if (!finite(seconds)) return
+      const width = canvas.clientWidth
       if (seconds === this.drawn?.seconds && width === this.drawn?.width) return
       this.drawn = { seconds, width }
       this.seconds = seconds
@@ -204,7 +222,9 @@ export const SegmentTelemetry = {
       if (!this.data || !finite(this.seconds)) return
       const rect = event.currentTarget.getBoundingClientRect()
       const target = this.seconds - WINDOW_BEFORE + (event.clientX - rect.left) / rect.width * (WINDOW_BEFORE + WINDOW_AFTER)
-      this.$emit("seek", videoTime(this.data, Math.max(0, target)))
+      if (this.monoClock) {
+        if (Number.isSafeInteger(this.data.startNs)) this.$emit("seek-log", this.data.startNs + Math.max(0, target) * 1e9)
+      } else this.$emit("seek", videoTime(this.data, Math.max(0, target)))
     },
   },
   template: `<div class="gx-telemetry">

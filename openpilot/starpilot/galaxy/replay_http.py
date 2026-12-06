@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import math
 import os
 from pathlib import Path
 import re
@@ -222,10 +223,15 @@ class ReplayHTTP:
     confirmed = self.call(handler, identity, {'op': 'media', **args})
     if confirmed.get('available') is False:
       raise ReplayHTTPError(confirmed.get('code', 'media_evicted'), 'Replay video changed; reconnect the video')
+    headers = {'Content-Type': 'video/mp4', 'Content-Length': str(total), 'Cache-Control': 'no-store',
+               'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+               'X-Replay-Epoch': str(args['epoch']), 'X-Replay-Next-Sequence': str(selected)}
+    # route positions of the first and last frame sent, so the page knows which moment each video frame shows
+    first, last = rows[0].get('firstPosition'), rows[len(chunks) - 1].get('lastPosition')
+    if all(type(item) in (int, float) and math.isfinite(item) and 0 <= item <= 604800 for item in (first, last)) and first <= last:
+      headers['X-Replay-Positions'] = f'{first:.3f},{last:.3f}'
     handler.send_response(200)
-    for key, value in {'Content-Type': 'video/mp4', 'Content-Length': str(total), 'Cache-Control': 'no-store',
-                       'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-                       'X-Replay-Epoch': str(args['epoch']), 'X-Replay-Next-Sequence': str(selected)}.items():
+    for key, value in headers.items():
       handler.send_header(key, value)
     handler.end_headers()
     if handler.command == 'HEAD':

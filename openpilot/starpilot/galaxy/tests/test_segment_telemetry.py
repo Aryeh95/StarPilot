@@ -58,6 +58,7 @@ class BuildTest(unittest.TestCase):
 
   def test_grid_starts_at_the_segment_not_at_init_data(self):
     self.assertEqual(self.result['count'], 60)
+    self.assertEqual(self.result['startNs'], START)  # Replay with UI places the segment on the log clock with it
     self.assertEqual(set(self.series), set(SERIES))
     self.assertEqual(self.series['speed'][0], 20.0)
     self.assertEqual(self.series['speed'][35], 23.5)

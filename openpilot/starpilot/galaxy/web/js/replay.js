@@ -5,6 +5,7 @@ import { GxState } from "./state.js"
 import { GxIconButton } from "./icon-button.js"
 import { markRaw } from "../vendor/vue/vue.esm-browser.js"
 import { ReplayHistory, drawReplayTimeline } from "./replay-timeline.js"
+import { SegmentTelemetry, telemetryPreference, rememberTelemetry } from "./segment-telemetry.js"
 
 const ID = /^[a-f0-9]{32}$/
 const STATES = new Set(["idle", "preparing", "buffering", "playing", "paused", "seeking", "stopping", "ended", "failed"])
@@ -23,6 +24,7 @@ export function validReplayStatus(value) {
     [value.position, value.start, value.end].every(number) && value.start <= value.end &&
     [.5, 1, 2].includes(value.rate) && typeof value.paused === "boolean" && typeof value.offroad === "boolean" && typeof value.owned === "boolean" &&
     (value.codec == null || typeof value.codec === "string" && value.codec.length <= 128) &&
+    (value.routeStartNs == null || Number.isSafeInteger(value.routeStartNs) && value.routeStartNs > 0) &&
     (ranges === undefined || Array.isArray(ranges) && ranges.length <= 512 && ranges.every((range, i) =>
       Array.isArray(range) && range.length === 2 && range.every(number) && value.start <= range[0] && range[0] <= range[1] &&
       range[1] <= value.end && (i === 0 || ranges[i-1][1] <= range[0]))) &&
@@ -49,6 +51,26 @@ export function replayBufferTime(buffered, paused = false) {
   const last = buffered.length - 1, start = buffered.start(last), end = buffered.end(last)
   return Math.max(start, end - (paused ? .001 : Math.min(.2, end - start)))
 }
+// Route position of the frame on screen: each video batch arrives with the positions of its first and last frame,
+// recorded against the buffer time it filled. Within a batch the position is interpolated, so it is off by a frame at most.
+export const POSITION_HEADER = /^(\d{1,6}(?:\.\d{1,3})?),(\d{1,6}(?:\.\d{1,3})?)$/
+export function addPositionAnchor(anchors, from, to, header) {
+  const matched = POSITION_HEADER.exec(header || "")
+  if (!matched || !(Number.isFinite(from) && Number.isFinite(to)) || to <= from) return anchors
+  const first = Number(matched[1]), last = Number(matched[2])
+  if (last < first) return anchors
+  anchors.push({ from, to, first, last })
+  if (anchors.length > 600) anchors.splice(0, anchors.length - 600)
+  return anchors
+}
+export function anchoredPosition(anchors, time) {
+  if (!Number.isFinite(time)) return null
+  for (let i = anchors.length - 1; i >= 0; i--) {
+    const { from, to, first, last } = anchors[i]
+    if (from <= time && time <= to) return first + Math.min(1, (time - from) / (to - from)) * (last - first)
+  }
+  return null
+}
 export const replayTime = seconds => `${Math.floor(Math.max(0, seconds) / 60)}:${String(Math.floor(Math.max(0, seconds) % 60)).padStart(2, "0")}`
 
 // The browser owns viewing; every route action still goes through the parked replay owner.
@@ -69,6 +91,10 @@ export class ReplayClient {
     this.timeline = null
     this.historyError = ""
     this.historyGeneration = 0
+    this.anchors = []
+  }
+  displayedPosition() {
+    return anchoredPosition(this.anchors, this.video()?.currentTime) ?? (Number.isFinite(this.status?.position) ? this.status.position : null)
   }
   emit() { this.publish({ replay: this.status, replayBusy: this.busy, replayError: this.error, replayDetail: this.detail,
     replayTimeline: this.timeline?.rows ? this.timeline : null, replayHistoryNotice: this.historyError,
@@ -264,6 +290,7 @@ export class ReplayClient {
   }
   retireMedia() {
     this.mediaGeneration++
+    this.anchors = []
     this.mediaRequest?.abort(); this.mediaRequest = null
     this.cancelTimer(this.mediaTimer)
     this.rejectAppend?.(new Error("Replay video retired")); this.rejectAppend = null
@@ -375,8 +402,11 @@ export class ReplayClient {
       const bytes = await response.arrayBuffer()
       if (!this.active || generation !== this.mediaGeneration) return
       if (bytes.byteLength !== length) throw new Error("Replay video was incomplete.")
+      const filled = this.buffer.buffered, before = filled.length ? filled.end(filled.length - 1) : null
       await this.append(bytes, generation)
       if (!this.active || generation !== this.mediaGeneration) return
+      const after = this.buffer.buffered
+      if (after.length) addPositionAnchor(this.anchors, before ?? after.start(after.length - 1), after.end(after.length - 1), response.headers.get("X-Replay-Positions"))
       const next = Number(response.headers.get("X-Replay-Next-Sequence"))
       if (!integer(next) || next <= this.sequence) throw new Error("Replay video sequence is invalid.")
       this.sequence = this.sequence === 0 ? this.nextFragment : next
@@ -423,10 +453,10 @@ export class ReplayClient {
 }
 
 export const ReplayViewer = {
-  components: { GxNotice, BluetoothNotice, GxState, GxIconButton },
+  components: { GxNotice, BluetoothNotice, GxState, GxIconButton, SegmentTelemetry },
   props: { clientId: { type: String, required: true }, routeId: { type: String, required: true }, startSegment: { type: Number, default: null }, unauthorized: { type: Function, required: true } },
   emits: ["segment", "busy"],
-  data: () => ({ bluetooth: bluetoothConnection(), client: null, replay: null, replayBusy: false, replayError: "", replayDetail: null, replayVideoReady: false, replayBuffering: false, seekPosition: null, seekGesture: null, replayTimeline: null, replayHistoryNotice: "" }),
+  data: () => ({ bluetooth: bluetoothConnection(), client: null, replay: null, replayBusy: false, replayError: "", replayDetail: null, replayVideoReady: false, replayBuffering: false, seekPosition: null, seekGesture: null, replayTimeline: null, replayHistoryNotice: "", telemetryOpen: telemetryPreference() }),
   computed: {
     playing() { return this.client?.ownedSession === this.replay?.sessionId && !!this.replay?.sessionId && !TERMINAL.has(this.replay.state) },
     controlsBusy() { return this.replayBusy || !this.replay?.offroad || ["preparing", "seeking", "stopping"].includes(this.replay.state) },
@@ -437,6 +467,10 @@ export const ReplayViewer = {
       const position = this.seekPosition ?? this.replay?.position, ranges = this.replay?.seekRanges
       if (ranges?.length && !ranges.some(([start, end]) => start <= position && position <= end)) return "Unavailable gap"
       return this.historyEntry?.label || (this.replayTimeline?.rows ? "Neutral" : this.replayHistoryNotice || "Loading history")
+    },
+    telemetrySegment() {
+      const position = this.replay?.position
+      return this.replay?.segmentRanges?.find(([, start, end]) => start <= position && position <= end)?.[0] ?? null
     },
     seekProgress() {
       const { start, end, position } = this.replay || {}
@@ -471,6 +505,15 @@ export const ReplayViewer = {
       drawReplayTimeline(canvas, this.replay, this.replayTimeline)
     },
     stopAndWait() { return this.client.stopAndWait() },
+    monoClock() {
+      const origin = this.replay?.routeStartNs, position = this.client?.displayedPosition()
+      return Number.isSafeInteger(origin) && Number.isFinite(position) ? origin + position * 1e9 : null
+    },
+    seekLog(mono) {
+      const origin = this.replay?.routeStartNs
+      if (Number.isSafeInteger(origin) && Number.isFinite(mono) && !this.controlsBusy) this.seek((mono - origin) / 1e9)
+    },
+    toggleTelemetry(event) { this.telemetryOpen = event.currentTarget.open; rememberTelemetry(this.telemetryOpen) },
     close() { return this.client?.stop() },
     seek(value) { this.seekPosition = null; this.client.control("seek", Number(value)) },
     beginSeek(event) {
@@ -541,6 +584,10 @@ export const ReplayViewer = {
       </div>
     </div>
     </div>
+    <details v-if="playing && replay.routeStartNs && telemetrySegment !== null" class="gx-route-workspace__telemetry" :open="telemetryOpen" @toggle="toggleTelemetry($event)">
+      <summary>Driving data</summary>
+      <SegmentTelemetry v-if="telemetryOpen" :route-id="routeId" :segment="{ number: telemetrySegment }" camera="qcamera" :mono-clock="monoClock" :unauthorized="unauthorized" @seek-log="seekLog" />
+    </details>
     <GxNotice v-if="replayError" tone="danger">{{ replayError }}<template #actions><button v-if="!playing" class="gx-btn gx-btn--tonal" :disabled="replayBusy" @click="client.open(routeId, startSegment)">Retry replay</button><button v-else class="gx-btn gx-btn--tonal" :disabled="controlsBusy || !replay.codec || replay.mediaReady === false" @click="client.beginMedia(replay)">Retry video</button></template></GxNotice>
     <GxNotice v-if="replay && !replay.offroad" tone="warn">Turn off the vehicle before replaying a drive.</GxNotice>
     <GxNotice v-if="replay?.errorCode" tone="warn">Replay stopped: {{ replay.errorCode.replaceAll('_', ' ') }}</GxNotice>

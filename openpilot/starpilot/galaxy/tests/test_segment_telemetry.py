@@ -120,6 +120,11 @@ class ReaderTest(unittest.TestCase):
     with self.assertRaises(SegmentTelemetryUnavailable):
       self.reader.telemetry({**self.segment, 'files': {'qlog': False, 'rlog': False}}, 'qcamera')
 
+  def test_a_full_rlog_alone_is_not_read(self):
+    write_segment(self.root, 2, drive(), log='rlog.zst')
+    with self.assertRaises(SegmentTelemetryUnavailable):
+      self.reader.telemetry(route(self.root, [2], log='rlog')['segments'][0], 'qcamera')
+
   def test_open_segment_is_unavailable(self):
     write_segment(self.root, 1, drive(), lock=True)
     with self.assertRaises(SegmentTelemetryUnavailable):

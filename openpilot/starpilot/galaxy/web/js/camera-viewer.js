@@ -77,7 +77,7 @@ export const CameraViewer = {
     <video v-if="url" :key="generation" ref="video" :data-player-generation="generation" controls playsinline autoplay preload="metadata" :src="url" aria-label="Recorded camera footage" @loadedmetadata="applyPendingSeek($event)" @error="videoError($event)" @ended="$emit('ended')"></video>
     <GxState v-else class="gx-route-workspace__empty">{{ hidden ? 'Playback paused while Galaxy is in the background.' : 'This camera is not saved for this segment. Choose another camera or segment.' }}</GxState>
     <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>
-    <details v-if="url && routeId && (segment.files.qlog || segment.files.rlog)" class="gx-route-workspace__telemetry" :open="telemetryOpen" @toggle="toggleTelemetry($event)">
+    <details v-if="url && routeId && segment.files.qlog" class="gx-route-workspace__telemetry" :open="telemetryOpen" @toggle="toggleTelemetry($event)">
       <summary>Driving data</summary>
       <SegmentTelemetry v-if="telemetryOpen" :route-id="routeId" :segment="segment" :camera="camera" :video="videoElement" :unauthorized="unauthorized" @seek="seekTo($event)" />
     </details>

@@ -13,7 +13,7 @@ export const telemetryUrl = (routeId, segment, camera) =>
   `./api/recordings/segment-telemetry?routeId=${encodeURIComponent(routeId)}&segment=${segment}&camera=${encodeURIComponent(camera)}`
 
 export function validTelemetry(data) {
-  if (data?.schemaVersion !== 1 || ![10, 20].includes(data.hz) || !Number.isSafeInteger(data.count) || data.count < 1 ||
+  if (data?.schemaVersion !== 1 || data.hz !== 10 || !Number.isSafeInteger(data.count) || data.count < 1 ||
     data.count > 90 * data.hz || !data.series || typeof data.series !== "object" || !Array.isArray(data.alerts) ||
     !(data.frames === null || Array.isArray(data.frames) && data.frames.length <= 2400 && data.frames.every(t => t === null || finite(t))) ||
     data.frameRate !== 20) return false
@@ -216,7 +216,7 @@ export const SegmentTelemetry = {
       </dl>
       <p v-if="alert" class="gx-telemetry__alert" role="status"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i>{{ alert }}</p>
       <canvas ref="chart" class="gx-telemetry__chart" :style="{ height: height + 'px' }" role="img" aria-label="Speed, steering and torque over the 20 seconds around the video frame. Click to jump there." @click="seek($event)"></canvas>
-      <p class="gx-note gx-telemetry__source">{{ data.source === 'rlog' ? 'Full log' : 'Quick log' }} · {{ data.hz }} samples a second · strip: <span v-for="item in states" :key="item.state" class="gx-telemetry__legend"><span class="gx-telemetry__dot" :style="{ background: item.color }" aria-hidden="true"></span>{{ item.label }}</span></p>
+      <p class="gx-note gx-telemetry__source">Quick log · {{ data.hz }} samples a second · strip: <span v-for="item in states" :key="item.state" class="gx-telemetry__legend"><span class="gx-telemetry__dot" :style="{ background: item.color }" aria-hidden="true"></span>{{ item.label }}</span></p>
     </template>
   </div>`,
 }

@@ -1,6 +1,6 @@
 """Driving data of one closed segment, lined up with its camera footage, for Galaxy's footage view.
 
-Reads the segment's qlog (or its full rlog when that is all there is) once, while the car is parked offroad, and
+Reads the segment's qlog once, while the car is parked offroad (never the full rlog, which is many times larger), and
 samples speed, steering, openpilot's commands and the lead car onto a fixed grid in seconds from the segment's start.
 Each camera's encoder index says when every video frame was captured, so the page can find the sample for the frame
 on screen even if the camera dropped frames. Results are cached by the log file's identity.
@@ -14,14 +14,13 @@ import math
 from pathlib import Path
 import threading
 
-from openpilot.starpilot.flm.log_decode import LogDecodeError, decode_full_rlog_segment, decode_segment
+from openpilot.starpilot.flm.log_decode import LogDecodeError, decode_segment
 from openpilot.starpilot.galaxy.drive_analysis import _closed_source, _Incomplete
 from openpilot.starpilot.galaxy.gps_trace import START_KINDS, _state_code
 
 SCHEMA_VERSION = 1
 CACHE_SEGMENTS = 12
 QLOG_HZ = 10
-RLOG_HZ = 20
 MAX_SECONDS = 90
 MAX_FRAMES = 2400
 MAX_ALERTS = 64
@@ -174,6 +173,8 @@ class SegmentTelemetry:
     try:
       with _closed_source(self.root, name, files, lambda: True, inspect_only=True) as (_, _, _, evidence):
         key = (name, evidence[2], evidence[3])
+      if not key[1].startswith('qlog.'):
+        raise SegmentTelemetryUnavailable('Driving data needs the segment\'s qlog')
       found = self._cached(key)
       if found is not None:
         return found, key[1]
@@ -185,11 +186,10 @@ class SegmentTelemetry:
           return found, key[1]
         with _closed_source(self.root, name, files, lambda: self.decode_allowed()) as (data, codec, current, evidence):
           key = (name, evidence[2], evidence[3])
-          full = evidence[2].startswith('rlog.')
-          cancelled = lambda: not self.decode_allowed()  # noqa: E731
-          events = decode_full_rlog_segment(data, codec, cancelled=cancelled, retain=RETAIN) if full else \
-            decode_segment(data, codec, cancelled=cancelled, retain=RETAIN)
-          result = build(events, hz=RLOG_HZ if full else QLOG_HZ)
+          if not key[1].startswith('qlog.'):
+            raise SegmentTelemetryUnavailable('Driving data needs the segment\'s qlog')
+          events = decode_segment(data, codec, cancelled=lambda: not self.decode_allowed(), retain=RETAIN)
+          result = build(events, hz=QLOG_HZ)
           if not current():
             raise SegmentTelemetryUnavailable('The segment changed while it was read')
       with self.lock:
@@ -209,9 +209,9 @@ class SegmentTelemetry:
     name, files = segment.get('segmentName') if isinstance(segment, dict) else None, segment.get('files') if isinstance(segment, dict) else None
     if camera not in CAMERA_INDEX or type(name) is not str or not isinstance(files, dict):
       raise ValueError('Invalid segment selection')
-    if not (files.get('qlog') or files.get('rlog')):
-      raise SegmentTelemetryUnavailable('This segment has no saved driving log')
-    found, filename = self._read(name, files)
-    return {'schemaVersion': SCHEMA_VERSION, 'segmentName': name, 'source': filename.split('.')[0],
+    if not files.get('qlog'):
+      raise SegmentTelemetryUnavailable('Driving data needs the segment\'s qlog')
+    found, _ = self._read(name, files)
+    return {'schemaVersion': SCHEMA_VERSION, 'segmentName': name, 'source': 'qlog',
             'hz': found['hz'], 'count': found['count'], 'series': found['series'], 'alerts': found['alerts'],
             'camera': camera, 'frameRate': 20, 'frames': found['frames'].get(camera)}

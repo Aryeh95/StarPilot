@@ -18,7 +18,7 @@ const data = { schemaVersion: 1, hz: 10, count, series, alerts: [[1.2, 2.05, "St
 assert.equal(telemetryUrl("00000042--abc|x", 3, "qcamera"), "./api/recordings/segment-telemetry?routeId=00000042--abc%7Cx&segment=3&camera=qcamera")
 assert.ok(validTelemetry(data))
 assert.ok(validTelemetry({ ...data, frames: null }))
-for (const bad of [null, { ...data, schemaVersion: 2 }, { ...data, hz: 7 }, { ...data, count: 0 },
+for (const bad of [null, { ...data, schemaVersion: 2 }, { ...data, hz: 7 }, { ...data, hz: 20 }, { ...data, count: 0 },
   { ...data, series: { ...series, speed: [1] } }, { ...data, series: { ...series, speed: Array(count).fill("x") } },
   { ...data, alerts: [[0, 1]] }, { ...data, frames: ["x"] }, { ...data, frameRate: 30 }]) {
   assert.equal(validTelemetry(bad), false, JSON.stringify(bad)?.slice(0, 80))
@@ -68,6 +68,7 @@ assert.ok(Math.abs(scales.driver[1] - 55) < 1e-9)  // 50-unit floor
 const viewer = readFileSync(new URL("../web/js/camera-viewer.js", import.meta.url), "utf8")
 assert.match(viewer, /<SegmentTelemetry v-if="telemetryOpen" :route-id="routeId"/)
 assert.match(viewer, /@seek="seekTo\(\$event\)"/)
+assert.match(viewer, /<details v-if="url && routeId && segment.files.qlog"/)  // qlog only
 const workspace = readFileSync(new URL("../web/js/route-workspace.js", import.meta.url), "utf8")
 assert.match(workspace, /<CameraViewer [^>]*:route-id="routeId"/)
 console.log("segment telemetry ok")

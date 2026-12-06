@@ -104,13 +104,17 @@ export function validRouteDetail(value, routeId) {
       scanIncomplete: !value.route.inventoryComplete, routes: [value.route] }, true)
 }
 
-// "12.4 mi · 87% openpilot" from the drive statistics already analyzed for a route; "" before analysis.
+// "12.4 mi · 87% openpilot · avg 41 mph · top 74 mph" from the drive statistics already analyzed for a route; "" before analysis.
 export function routeStatsLabel(stats, metric) {
   const finite = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0
   if (!stats || !finite(stats.distanceMeters)) return ""
   const distance = metric ? `${(stats.distanceMeters / 1000).toFixed(1)} km` : `${(stats.distanceMeters / 1609.344).toFixed(1)} mi`
+  const speed = (metresPerSecond) => metric ? `${Math.round(metresPerSecond * 3.6)} km/h` : `${Math.round(metresPerSecond * 2.23694)} mph`
   const parts = [distance]
   if (finite(stats.engagedPercent) && stats.engagedPercent <= 100) parts.push(`${Math.round(stats.engagedPercent)}% openpilot`)
   if (finite(stats.aolPercent) && stats.aolPercent >= 0.5 && stats.aolPercent <= 100) parts.push(`${Math.round(stats.aolPercent)}% steering only`)
+  // average over the whole drive, stops included, like a trip computer
+  if (finite(stats.durationSeconds) && stats.durationSeconds >= 30) parts.push(`avg ${speed(stats.distanceMeters / stats.durationSeconds)}`)
+  if (finite(stats.maxSpeedMps) && stats.maxSpeedMps <= 100) parts.push(`top ${speed(stats.maxSpeedMps)}`)
   return parts.join(" · ")
 }

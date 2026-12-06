@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -27,11 +28,37 @@ MAX_SPEED_MPS = 70.0
 # Route bytes are processed one bounded segment at a time, never concatenated.
 # Admit long recordings above the old 256 MiB cap without unbounded offroad work.
 MAX_ROUTE_COMPRESSED_BYTES = 1024 * 1024 * 1024
-ANALYSIS_VERSION = 8
+ANALYSIS_VERSION = 9  # 9: top speed
+TOP_SPEED_HOLD_S = 1.0
 MAX_MODEL_METADATA_SECONDS = 4.0
 DISTRACTED_EVENT = 'driverDistracted2'
 UNRESPONSIVE_EVENT = 'driverUnresponsive3'
 LOGS = {'qlog.zst': 'zst', 'qlog.bz2': 'bz2', 'rlog.zst': 'zst', 'rlog.bz2': 'bz2'}
+
+
+class SustainedMax:
+  """The highest speed held for TOP_SPEED_HOLD_S of continuous samples, so one glitched sample can't set it."""
+  def __init__(self, hold_s: float = TOP_SPEED_HOLD_S):
+    self.hold_ns = int(hold_s * 1e9)
+    self.window: deque[tuple[int, float]] = deque()  # increasing speeds: the front is the window's minimum
+    self.start: int | None = None
+    self.value: float | None = None
+
+  def reset(self) -> None:
+    self.window.clear()
+    self.start = None
+
+  def add(self, stamp: int, speed: float) -> None:
+    if self.start is None:
+      self.start = stamp
+    while self.window and self.window[-1][1] >= speed:
+      self.window.pop()
+    self.window.append((stamp, speed))
+    while self.window[0][0] < stamp - self.hold_ns:
+      self.window.popleft()
+    if stamp - self.start >= self.hold_ns:
+      held = self.window[0][1]
+      self.value = held if self.value is None else max(self.value, held)
 
 
 class _Incomplete(Exception):
@@ -317,7 +344,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
                   allow_partial: bool = False) -> dict:
   """Return a complete route only when every selected source and sample span is sound."""
   result = {'routeId': route.get('routeId') if isinstance(route, dict) else None,
-            'startTime': None, 'endTime': None, 'distanceMeters': None, 'durationSeconds': None,
+            'startTime': None, 'endTime': None, 'distanceMeters': None, 'maxSpeedMps': None, 'durationSeconds': None,
             'engagedSeconds': None, 'engagedPercent': None, 'aolSeconds': None, 'aolPercent': None, 'model': None,
             'distractedMoments': None, 'unresponsiveMoments': None,
             'complete': False, 'partial': False, 'reason': None, 'segmentCount': 0, 'analysisVersion': ANALYSIS_VERSION}
@@ -359,6 +386,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
     previous_car = previous_state = None
     control_samples = ControlSamples()
     distance = engaged = 0.0
+    top_speed = SustainedMax()
     car_pairs = state_pairs = 0
     coverage_gap = False
     end_of_route = False
@@ -447,15 +475,18 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
           if not math.isfinite(speed) or not -.5 <= speed <= MAX_SPEED_MPS or (last_car is not None and stamp <= last_car):
             coverage_gap = True
             previous_car = None
+            top_speed.reset()
             continue
           speed = max(0.0, speed)
           if previous_car is not None:
             delta = (stamp - previous_car[0]) / 1e9
             if delta > MAX_PAIR_SECONDS:
               coverage_gap = True
+              top_speed.reset()
             else:
               distance += (previous_car[1] + speed) * .5 * delta
               car_pairs += 1
+          top_speed.add(stamp, speed)
           first_car = stamp if first_car is None else first_car
           last_car = stamp
           previous_car = stamp, speed
@@ -523,6 +554,8 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
       result['unresponsiveMoments'] = unresponsive
     if car_pairs and not coverage_gap:
       result['distanceMeters'] = round(distance, 2)
+    if top_speed.value is not None:
+      result['maxSpeedMps'] = round(top_speed.value, 2)
     if state_pairs and not coverage_gap:
       result['engagedSeconds'] = round(min(engaged, duration), 3)
       result['engagedPercent'] = round(min(engaged, duration) / duration * 100, 1)

@@ -354,6 +354,7 @@ class DriveAnalysisTest(unittest.TestCase):
     result = analyze_route(self.root, route, permitted=lambda: True)
     self.assertTrue(result['complete'], result)
     self.assertEqual(result['distanceMeters'], 12.5)
+    self.assertEqual(result['maxSpeedMps'], 10)  # 10 m/s held from 0.5 s to 1.5 s
     self.assertEqual(result['durationSeconds'], 1.5)
     self.assertEqual(result['engagedSeconds'], 1)
     self.assertAlmostEqual(result['engagedPercent'], 66.7)
@@ -569,3 +570,24 @@ class DriveAnalysisTest(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+class SustainedMaxTest(unittest.TestCase):
+  def test_one_sample_spike_does_not_set_top_speed(self):
+    top = drive_analysis.SustainedMax()
+    for i in range(30):  # 10 Hz, 3 s at 30 m/s with one 60 m/s glitch
+      top.add(BASE + i * 100_000_000, 60.0 if i == 15 else 30.0)
+    self.assertEqual(top.value, 30.0)
+
+  def test_needs_a_full_second_and_resets_on_gaps(self):
+    top = drive_analysis.SustainedMax()
+    for i in range(5):
+      top.add(BASE + i * 100_000_000, 40.0)
+    self.assertIsNone(top.value)  # 0.4 s only
+    top.reset()
+    for i in range(11):
+      top.add(BASE + 10_000_000_000 + i * 100_000_000, 20.0 + i)
+    self.assertEqual(top.value, 20.0)  # the slowest speed in the only full second
+    for i in range(11, 21):
+      top.add(BASE + 10_000_000_000 + i * 100_000_000, 31.0)
+    self.assertEqual(top.value, 30.0)  # 30 at 1.0 s is still in the window at 2.0 s

@@ -114,7 +114,11 @@ def logger_marker(params):
 
 
 def source_revisions(root, route):
-  """Failure memoization and repair detection only; never proof of log contents."""
+  """Failure memoization and repair detection only; never proof of log contents.
+
+  Size and modification time, not ctime: the uploader marks a log as uploaded with an extended attribute, which
+  changes ctime without changing the log, and made every drive look new again once its logs were uploaded.
+  """
   paths = [Path(root)]
   segments = route.get('segments', ())
   if not segments and type(route.get('routeId')) is str and LOCAL_ID.fullmatch(route['routeId']):
@@ -132,7 +136,7 @@ def source_revisions(root, route):
     try:
       value = path.lstat()
       revisions.append((value.st_dev, value.st_ino, value.st_mode) if number == 0 else
-                       (value.st_dev, value.st_ino, value.st_mode, value.st_size, value.st_mtime_ns, value.st_ctime_ns))
+                       (value.st_dev, value.st_ino, value.st_mode, value.st_size, value.st_mtime_ns))
     except OSError as error:
       revisions.append(('unavailable', error.errno))
   return revisions

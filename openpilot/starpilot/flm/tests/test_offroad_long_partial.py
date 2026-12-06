@@ -1,5 +1,6 @@
 """Declared long recordings: bounded suggestions, never automatic qualification."""
 
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -35,6 +36,10 @@ def test_355_segment_drive_gets_bounded_partial_review_and_preserves_saved_tune(
   assert receipt['completed_wall_ns'] == 0 and document['kind'] == 'partial_assessment'
   # An unchanged long route is cached, while a late repair/damage is noticed.
   with patch('openpilot.starpilot.flm.offroad_partial.analyze_partial', side_effect=AssertionError('Unchanged input was repeated')):
+    assert worker.run_once()['partial_drive']
+  os.chmod(path, path.stat().st_mode)  # like the uploader's upload mark: ctime changes, the log does not
+  assert source_revisions(root, inventory) == revisions
+  with patch('openpilot.starpilot.flm.offroad_partial.analyze_partial', side_effect=AssertionError('Uploaded input was repeated')):
     assert worker.run_once()['partial_drive']
   path.write_bytes(b'damaged late segment')
   assert source_revisions(root, inventory) != revisions

@@ -1683,8 +1683,17 @@ class TestAssessmentImplementationCache(unittest.TestCase):
       car_file = root / 'opendbc_repo/opendbc/car/__init__.py'
       files = (worker, root / 'openpilot/starpilot/lateral/controller.py', root / 'openpilot/common/model.py',
                root / 'openpilot/selfdrive/controls/lib/latcontrol_torque.py', car_file,
-               car_file.parent / 'hyundai/interface.py', root / 'prebuilt.json')
-      for path in files:
+               car_file.parent / 'hyundai/interface.py', root / 'openpilot/starpilot/aol/runtime.py',
+               root / 'openpilot/starpilot/saved_source.py', root / 'openpilot/starpilot/galaxy/drive_history.py',
+               root / 'openpilot/common/transformations/orientation.py', root / 'openpilot/cereal/log.capnp',
+               root / 'opendbc_repo/opendbc/can/parser.py', root / 'opendbc_repo/opendbc/can/_raw_value.so',
+               root / 'opendbc_repo/opendbc/dbc/hyundai_canfd.dbc')
+      # nothing the assessment runs or reads: an edit must not discard saved analyses
+      unrelated = (root / 'prebuilt.json', root / 'openpilot/common/hardware/comma/modem.py',
+                   root / 'openpilot/starpilot/galaxy/server.py', root / 'openpilot/starpilot/galaxy/web/js/app.js',
+                   root / 'openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/libacados.so',
+                   root / 'openpilot/starpilot/flm/__pycache__/offroad_worker.cpython-312.pyc')
+      for path in (*files, *unrelated):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('declared-original')
       test_file = car_file.parent / 'tests/test_unrelated.py'
@@ -1696,6 +1705,10 @@ class TestAssessmentImplementationCache(unittest.TestCase):
         original = module._assessment_source_revision()
         test_file.write_text('test-only edit')
         self.assertEqual(module._assessment_source_revision(), original)
+        for path in unrelated:
+          with self.subTest(unrelated=str(path.relative_to(root))):
+            path.write_text('declared-changed')
+            self.assertEqual(module._assessment_source_revision(), original)
         for path in files:
           with self.subTest(path=str(path.relative_to(root))):
             path.write_text('declared-changed')

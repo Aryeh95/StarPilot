@@ -56,28 +56,47 @@ def _digest(value):
   return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 
 
+# Everything a recorded assessment runs or reads besides the drive itself: Auto Learn and the lateral controllers, the
+# StarPilot and openpilot helpers they import, the log schemas, and opendbc's car code, CAN decoder and DBC files. A path
+# list rather than the whole prebuilt receipt: the receipt changes with any compiled-side file anywhere (a modem fix,
+# audio libraries), so nearly every update discarded every saved analysis and the next park re-ran them all.
+OPENPILOT_TREES = ('starpilot/flm', 'starpilot/lateral', 'starpilot/aol', 'starpilot/drive_state', 'starpilot/car',
+                   'common/transformations', 'cereal')
+OPENPILOT_FILES = ('starpilot/*.py', 'common/*.py', 'selfdrive/controls/lib/*.py', 'starpilot/galaxy/drive_analysis.py',
+                   'starpilot/galaxy/drive_history.py', 'selfdrive/locationd/helpers.py', 'selfdrive/modeld/constants.py')
+OPENDBC_TREES = ('car', 'can', 'dbc')
+SOURCE_SUFFIXES = frozenset(('.py', '.pyx', '.so', '.capnp', '.dbc', '.json'))
+MAX_SOURCE_FILES = 4096
+MAX_SOURCE_BYTES = 32 * 1024 * 1024
+
+
 def _assessment_source_revision():
-  """Invalidate old results when the controller or native replay changes too."""
+  """Invalidate old results when anything the assessment runs or reads changes, and only then."""
   from opendbc import car
   from openpilot.starpilot.flm.native_primitives import native_identity
 
-  here = Path(__file__).resolve()
-  car_root = Path(car.__file__).resolve().parent
-  roots = (here.parent, here.parents[1] / 'lateral', here.parents[2] / 'common',
-           here.parents[2] / 'selfdrive/controls/lib', car_root,
-           *(path for path in car_root.iterdir() if path.is_dir() and path.name != 'tests'))
-  files = sorted({path for root in roots for path in root.glob('*.py')})
-  if not files or len(files) > 2048:
+  openpilot_root = Path(__file__).resolve().parents[2]
+  opendbc_root = Path(car.__file__).resolve().parents[1]
+  files: dict[Path, str] = {}
+  for label, base, trees in (('openpilot', openpilot_root, OPENPILOT_TREES), ('opendbc', opendbc_root, OPENDBC_TREES)):
+    for tree in trees:
+      for path in (base / tree).rglob('*'):
+        relative = path.relative_to(base)
+        if path.suffix in SOURCE_SUFFIXES and not {'tests', '__pycache__'} & set(relative.parts) and path.is_file():
+          files[path] = f'{label}/{relative}'
+  for pattern in OPENPILOT_FILES:
+    for path in openpilot_root.glob(pattern):
+      if path.is_file():
+        files[path] = f'openpilot/{path.relative_to(openpilot_root)}'
+  if not files or len(files) > MAX_SOURCE_FILES:
     raise ValueError('Bounded assessment implementation sources required')
   hashes = []
-  for path in files:
+  for path, name in sorted(files.items(), key=lambda item: item[1]):
     raw = path.read_bytes()
-    if len(raw) > 2 * 1024 * 1024:
+    if len(raw) > MAX_SOURCE_BYTES:
       raise ValueError('Assessment implementation source bound')
-    hashes.append((str(path), hashlib.sha256(raw).hexdigest()))
-  receipt = here.parents[3] / 'prebuilt.json'
-  binding = hashlib.sha256(receipt.read_bytes()).hexdigest() if receipt.is_file() else None
-  return _digest((hashes, native_identity(), binding))
+    hashes.append((name, hashlib.sha256(raw).hexdigest()))
+  return _digest((hashes, native_identity()))
 
 
 

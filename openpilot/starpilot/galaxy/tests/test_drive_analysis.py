@@ -355,6 +355,7 @@ class DriveAnalysisTest(unittest.TestCase):
     self.assertTrue(result['complete'], result)
     self.assertEqual(result['distanceMeters'], 12.5)
     self.assertEqual(result['maxSpeedMps'], 10)  # 10 m/s held from 0.5 s to 1.5 s
+    self.assertEqual(result['movingSeconds'], 1.5)
     self.assertEqual(result['durationSeconds'], 1.5)
     self.assertEqual(result['engagedSeconds'], 1)
     self.assertAlmostEqual(result['engagedPercent'], 66.7)
@@ -364,6 +365,16 @@ class DriveAnalysisTest(unittest.TestCase):
     self.assertIsNone(result['model'])
     self.assertIsNone(result['aolSeconds'])
     self.assertIsNone(result['aolPercent'])
+
+  def test_moving_time_leaves_out_sitting_still(self):
+    def run(start, count, speed):
+      return [item for i in range(count) for item in self.sample(BASE + (start + i) * 500_000_000, speed, False)]
+    samples = run(0, 8, 0.0) + run(8, 2, 0.2) + run(10, 4, 20.0)  # 3.5 s parked, creeping on a lift, driving
+    route = selection(write(self.root, 0, [*samples, event('sentinel', BASE + 6_500_000_000, type='endOfRoute')]))
+    result = analyze_route(self.root, route, permitted=lambda: True)
+    self.assertTrue(result['complete'], result)
+    self.assertEqual(result['durationSeconds'], 6.5)
+    self.assertEqual(result['movingSeconds'], 2.0)  # 0.2 -> 20 m/s averages 10.1, then three pairs at 20
 
   def test_gps_trace_is_collected_with_segment_numbers_from_the_same_decode(self):
     def fix(stamp, north):

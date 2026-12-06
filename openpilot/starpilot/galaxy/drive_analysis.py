@@ -29,8 +29,9 @@ MAX_SPEED_MPS = 70.0
 # Route bytes are processed one bounded segment at a time, never concatenated.
 # Admit long recordings above the old 256 MiB cap without unbounded offroad work.
 MAX_ROUTE_COMPRESSED_BYTES = 1024 * 1024 * 1024
-ANALYSIS_VERSION = 10  # 9: top speed; 10: saved GPS trace
+ANALYSIS_VERSION = 11  # 9: top speed; 10: saved GPS trace; 11: moving time
 TOP_SPEED_HOLD_S = 1.0
+MOVING_MPS = 0.5  # ~1 mph: slower is sitting still (parked, on a lift, waiting), not driving
 MAX_MODEL_METADATA_SECONDS = 4.0
 DISTRACTED_EVENT = 'driverDistracted2'
 UNRESPONSIVE_EVENT = 'driverUnresponsive3'
@@ -345,7 +346,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
                   allow_partial: bool = False) -> dict:
   """Return a complete route only when every selected source and sample span is sound."""
   result = {'routeId': route.get('routeId') if isinstance(route, dict) else None,
-            'startTime': None, 'endTime': None, 'distanceMeters': None, 'maxSpeedMps': None, 'durationSeconds': None,
+            'startTime': None, 'endTime': None, 'distanceMeters': None, 'maxSpeedMps': None, 'movingSeconds': None, 'durationSeconds': None,
             'engagedSeconds': None, 'engagedPercent': None, 'aolSeconds': None, 'aolPercent': None, 'model': None,
             'distractedMoments': None, 'unresponsiveMoments': None,
             'complete': False, 'partial': False, 'reason': None, 'segmentCount': 0, 'analysisVersion': ANALYSIS_VERSION}
@@ -386,7 +387,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
     first_car = last_car = first_state = last_state = None
     previous_car = previous_state = None
     control_samples = ControlSamples()
-    distance = engaged = 0.0
+    distance = engaged = moving = 0.0
     top_speed = SustainedMax()
     trace_points: list[tuple] = []
     car_pairs = state_pairs = 0
@@ -489,6 +490,8 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
               top_speed.reset()
             else:
               distance += (previous_car[1] + speed) * .5 * delta
+              if (previous_car[1] + speed) * .5 > MOVING_MPS:
+                moving += delta
               car_pairs += 1
           top_speed.add(stamp, speed)
           first_car = stamp if first_car is None else first_car
@@ -558,6 +561,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
       result['unresponsiveMoments'] = unresponsive
     if car_pairs and not coverage_gap:
       result['distanceMeters'] = round(distance, 2)
+      result['movingSeconds'] = round(min(moving, duration), 3)
     if top_speed.value is not None:
       result['maxSpeedMps'] = round(top_speed.value, 2)
     if trace_points:

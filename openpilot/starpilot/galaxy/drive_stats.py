@@ -62,6 +62,9 @@ def _valid_record(value: object) -> bool:
       return False
   if value.get('maxSpeedMps') is not None and (_finite(value['maxSpeedMps']) is None or value['maxSpeedMps'] > 100):
     return False
+  if value.get('movingSeconds') is not None and (_finite(value['movingSeconds']) is None or value.get('durationSeconds') is None or
+                                                  value['movingSeconds'] > value['durationSeconds']):
+    return False
   for key in ('distractedMoments', 'unresponsiveMoments'):
     if value.get(key) is not None and (type(value[key]) is not int or value[key] < 0):
       return False
@@ -453,7 +456,7 @@ class DriveStatsOwner:
             raise ValueError('Invalid route analysis')
           if not self._allowed():
             break  # A drive starting or shutdown is not an unreadable recording.
-          record = {key: result.get(key) for key in ('routeId', 'startTime', 'endTime', 'distanceMeters', 'maxSpeedMps',
+          record = {key: result.get(key) for key in ('routeId', 'startTime', 'endTime', 'distanceMeters', 'maxSpeedMps', 'movingSeconds',
                     'durationSeconds', 'engagedSeconds', 'engagedPercent', 'aolSeconds', 'aolPercent', 'model',
                     'distractedMoments', 'unresponsiveMoments', 'complete', 'reason', 'segmentCount')}
           record['partial'] = result.get('partial', False)
@@ -576,7 +579,7 @@ class DriveStatsOwner:
         record = self._records.get(identifier)
         if not record or record.get('distanceMeters') is None:
           continue
-        metrics[identifier] = {key: record.get(key) for key in ('distanceMeters', 'durationSeconds', 'maxSpeedMps',
+        metrics[identifier] = {key: record.get(key) for key in ('distanceMeters', 'durationSeconds', 'movingSeconds', 'maxSpeedMps',
                                                                  'engagedPercent', 'aolPercent')}
         metrics[identifier]['partial'] = bool(record.get('partial')) or not record.get('complete', True)
       return metrics

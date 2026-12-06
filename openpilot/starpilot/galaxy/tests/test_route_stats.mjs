@@ -11,12 +11,15 @@ assert.equal(routeStatsLabel({ distanceMeters: 1609.344, engagedPercent: 0, aolP
 assert.equal(routeStatsLabel({ distanceMeters: 1609.344, engagedPercent: 40, aolPercent: 0.2 }, false), "1.0 mi · 40% openpilot")
 assert.equal(routeStatsLabel({ distanceMeters: 1609.344, engagedPercent: 140 }, false), "1.0 mi")
 assert.equal(routeStatsLabel({ distanceMeters: -5, engagedPercent: 10 }, false), "")
-// average speed over the whole drive (stops included) and the sustained top speed
-assert.equal(routeStatsLabel({ distanceMeters: 55040, durationSeconds: 3000, engagedPercent: 87.4, maxSpeedMps: 33.1 }, false),
-  "34.2 mi · 87% openpilot · avg 41 mph · top 74 mph")
-assert.equal(routeStatsLabel({ distanceMeters: 55040, durationSeconds: 3000, maxSpeedMps: 33.1 }, true), "55.0 km · avg 66 km/h · top 119 km/h")
-assert.equal(routeStatsLabel({ distanceMeters: 50, durationSeconds: 10, maxSpeedMps: null }, false), "0.0 mi")  // too short to average
-assert.equal(routeStatsLabel({ distanceMeters: 1609.344, durationSeconds: 120, maxSpeedMps: 400 }, false), "1.0 mi · avg 30 mph")
+// speeds over moving time only (a shop visit can sit for hours), and the sustained top speed
+assert.equal(routeStatsLabel({ distanceMeters: 19473, durationSeconds: 3060, movingSeconds: 1320, engagedPercent: 0, maxSpeedMps: 44.2 }, false),
+  "12.1 mi in 22 min moving · 0% openpilot · avg 33 mph · top 99 mph")
+assert.equal(routeStatsLabel({ distanceMeters: 55040, durationSeconds: 4000, movingSeconds: 3000, maxSpeedMps: 33.1 }, true),
+  "55.0 km in 50 min moving · avg 66 km/h · top 119 km/h")
+assert.equal(routeStatsLabel({ distanceMeters: 300000, durationSeconds: 13000, movingSeconds: 12300 }, false), "186.4 mi in 3 h 25 min moving · avg 55 mph")
+assert.equal(routeStatsLabel({ distanceMeters: 50, durationSeconds: 100, movingSeconds: 10 }, false), "0.0 mi")  // too little moving to average
+assert.equal(routeStatsLabel({ distanceMeters: 1609.344, durationSeconds: 120, maxSpeedMps: 33 }, false), "1.0 mi · top 74 mph")  // before re-analysis
+assert.equal(routeStatsLabel({ distanceMeters: 1609.344, movingSeconds: 120, maxSpeedMps: 400 }, false), "1.0 mi in 2 min moving · avg 30 mph")
 
 // extra fields on a route and the list don't break the strict list check
 const segment = { number: 0, segmentName: "00000042--abcdef1234--0",

@@ -7,19 +7,20 @@ import { GalaxySelect } from "./galaxy-select.js"
 import { RecordingActions } from "./recording-actions.js"
 import { CameraViewer } from "./camera-viewer.js"
 import { ReplayViewer, replayableSegment } from "./replay.js"
+import { RouteMap } from "./route-map.js"
 import { requestJson } from "./startup.js"
 import { LOCAL, VIDEOS, hasVideo, availableFiles, validRouteDetail, routeDate, cameraLabel, recordingUrl, driveVideoUrl,
   logUrl, logArchiveUrl, connectRouteUrl, formatBytes, detailMetric, segmentSummaryUrl, validSegmentSummary } from "./recording-data.js"
 
 export const RouteWorkspace = {
-  components: { GxState, GxNotice, GxIconButton, GxDialog, GalaxySelect, RecordingActions, CameraViewer, ReplayViewer, DrivingHelp },
+  components: { GxState, GxNotice, GxIconButton, GxDialog, GalaxySelect, RecordingActions, CameraViewer, ReplayViewer, DrivingHelp, RouteMap },
   props: { routeId: { type: String, required: true }, summary: { type: Object, default: null },
     initialMode: { type: String, default: "footage" }, exports: { type: Object, required: true }, unauthorized: { type: Function, required: true } },
   emits: ["back", "changed"],
   data() { return { route: null, status: "loading", error: "", viewMode: this.initialMode, segmentNumber: null, camera: "fcamera",
     replayMounted: false, replayBusy: false, changingMode: false, infoMode: "files", generation: 0,
     details: null, detailsName: null, detailsStatus: "idle", detailsError: "", detailsGeneration: 0,
-    deleting: null, deleteSelection: null, deleteError: "" } },
+    deleting: null, deleteSelection: null, deleteError: "", mapOpen: false } },
   computed: {
     segment() { return this.route?.segments.find(segment => segment.number === this.segmentNumber) || this.route?.segments[0] || null },
     segmentIndex() { return this.route?.segments.indexOf(this.segment) ?? -1 },
@@ -202,6 +203,10 @@ export const RouteWorkspace = {
       <details class="gx-card gx-panel">
         <summary>Get help with this drive</summary>
         <DrivingHelp :route-id="routeId" :segment="segment?.number ?? null" :connect="connect || ''" />
+      </details>
+      <details class="gx-card gx-panel gx-route-workspace__map" :open="mapOpen" @toggle="mapOpen = $event.target.open">
+        <summary>Route map</summary>
+        <RouteMap v-if="mapOpen" :route-id="routeId" :unauthorized="unauthorized" @segment="chooseSegment($event)" />
       </details>
       <GxNotice v-if="!route.inventoryComplete" tone="warn">{{ route.reason || 'Some route files could not be inspected.' }} Route downloads require a complete inventory.</GxNotice>
       <div class="gx-route-workspace__body">

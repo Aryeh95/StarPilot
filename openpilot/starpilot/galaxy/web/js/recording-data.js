@@ -103,3 +103,14 @@ export function validRouteDetail(value, routeId) {
     typeof value.route.inventoryComplete === "boolean" && validLocalHistory({ schemaVersion: 1, source: "local",
       scanIncomplete: !value.route.inventoryComplete, routes: [value.route] }, true)
 }
+
+// "12.4 mi · 87% openpilot" from the drive statistics already analyzed for a route; "" before analysis.
+export function routeStatsLabel(stats, metric) {
+  const finite = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0
+  if (!stats || !finite(stats.distanceMeters)) return ""
+  const distance = metric ? `${(stats.distanceMeters / 1000).toFixed(1)} km` : `${(stats.distanceMeters / 1609.344).toFixed(1)} mi`
+  const parts = [distance]
+  if (finite(stats.engagedPercent) && stats.engagedPercent <= 100) parts.push(`${Math.round(stats.engagedPercent)}% openpilot`)
+  if (finite(stats.aolPercent) && stats.aolPercent >= 0.5 && stats.aolPercent <= 100) parts.push(`${Math.round(stats.aolPercent)}% steering only`)
+  return parts.join(" · ")
+}

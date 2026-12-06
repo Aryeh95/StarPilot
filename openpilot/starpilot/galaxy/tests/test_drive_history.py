@@ -63,6 +63,10 @@ class DriveHistoryTest(unittest.TestCase):
     self.assertEqual(downloaded['connectUrl'], 'https://connect.comma.ai/0123456789abcdef/' + local)
     invalid = drive_history.recording_details(self.reader.snapshot(), {}, '../not-a-device')
     self.assertIsNone(next(route for route in invalid['routes'] if route['routeId'] == local)['connectUrl'])
+    self.assertIsNone(routes[local]['stats'])
+    stats = {'distanceMeters': 1000.0, 'durationSeconds': 60.0, 'engagedPercent': 50.0, 'aolPercent': None, 'partial': False}
+    measured = drive_history.recording_details(self.reader.snapshot(), {}, None, metrics={local: stats})
+    self.assertEqual(next(route for route in measured['routes'] if route['routeId'] == local)['stats'], stats)
 
   def test_active_empty_symlink_and_unrecognized_entries_are_excluded(self):
     self.segment('00000001--aaaaaaaaaa--0', 'rlog.zst', 'rlog.lock')

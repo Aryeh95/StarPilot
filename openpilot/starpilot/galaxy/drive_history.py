@@ -265,11 +265,12 @@ def delete_segment_videos(root: Path, name: object) -> dict:
     os.close(root_fd)
 
 
-def recording_details(inventory: dict, dates: dict, dongle_id: str | None, *, device_ids=None) -> dict:
-  """Add observed recording dates and Connect links without cloud lookups."""
+def recording_details(inventory: dict, dates: dict, dongle_id: str | None, *, device_ids=None, metrics=None) -> dict:
+  """Add observed recording dates, analyzed distance and engagement, and Connect links without cloud lookups."""
   for route in inventory.get('routes', []):
     identifier = route['routeId']
     route['startTime'] = dates.get(identifier)
+    route['stats'] = (metrics or {}).get(identifier)
     if '|' in identifier:
       device, local = identifier.split('|', 1)
     else:

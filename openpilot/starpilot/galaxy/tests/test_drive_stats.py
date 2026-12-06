@@ -194,6 +194,17 @@ class DriveStatsTest(unittest.TestCase):
     self.assertIsNone(owner._worker)
     self.assertEqual(self.history.scans, 0)
 
+  def test_recording_metrics_reads_cache_without_starting_analysis(self):
+    owner = self.owner()
+    record = analyzed(self.root, route('abc'), lambda: True)
+    unmeasured = {**analyzed(self.root, route('nodist'), lambda: True), 'distanceMeters': None}
+    owner._records = {'abc': {**record, 'aolPercent': 2.0}, 'nodist': unmeasured}
+    self.assertEqual(owner.recording_metrics(['abc', 'nodist', 'missing']),
+                     {'abc': {'distanceMeters': 1000.0, 'durationSeconds': 60.0, 'engagedPercent': 50.0, 'aolPercent': 2.0,
+                              'partial': False}})
+    self.assertIsNone(owner._worker)
+    self.assertEqual(self.history.scans, 0)
+
   def test_aol_persists_and_exclusion_preserves_ordinary_engagement(self):
     def with_aol(root, selected, permitted):
       return {**analyzed(root, selected, permitted), 'aolSeconds': 15.0, 'aolPercent': 25.0}

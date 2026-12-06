@@ -9,7 +9,7 @@ import { RouteWorkspace } from "./route-workspace.js"
 import { ReplayExportClient } from "./replay-export.js"
 import { replayableSegment } from "./replay.js"
 import { markRaw, shallowReactive } from "../vendor/vue/vue.esm-browser.js"
-import { validLocalHistory, hasVideo, routeMatchesSearch, routeDate, formatDuration } from "./recording-data.js"
+import { validLocalHistory, hasVideo, routeMatchesSearch, routeDate, formatDuration, routeStatsLabel } from "./recording-data.js"
 export * from "./recording-data.js"
 
 export class LocalHistoryFeed extends SnapshotFeed {
@@ -64,7 +64,7 @@ export const LocalRecordingsPage = {
   },
   methods: {
     openExports() { if (bluetoothConnection()) this.exports.close(); else this.exports.open() },
-    hasVideo, replayableSegment, formatDuration,
+    hasVideo, replayableSegment, formatDuration, routeStatsLabel,
     openRoute(route, view = "footage") {
       this.entryMode = view
       this.lastRouteId = route.routeId
@@ -106,7 +106,7 @@ export const LocalRecordingsPage = {
             <article v-for="route in routeCards" :key="route.routeId" class="gx-recordings__row" :class="{'gx-recordings__row--preserved': route.preserved}">
               <button class="gx-recordings__drive" :data-route-id="route.routeId" :aria-label="'Open route ' + (route.displayName || route.date.label)" @click="openRoute(route)">
                 <span class="gx-recordings__name"><span class="gx-row__label"><span translate="no">{{ route.displayName !== route.routeId ? route.displayName : route.date.label }}</span></span><span v-if="route.preserved" class="gx-chip">Preserved</span></span>
-                <span class="gx-row__desc"><template v-if="route.displayName !== route.routeId">{{ route.date.label }} · </template>~{{ formatDuration(route.segmentCount) }}</span>
+                <span class="gx-row__desc"><template v-if="route.displayName !== route.routeId">{{ route.date.label }} · </template>~{{ formatDuration(route.segmentCount) }}<template v-if="routeStatsLabel(route.stats, data.isMetric)"> · {{ routeStatsLabel(route.stats, data.isMetric) }}</template></span>
               </button>
               <span class="gx-note">{{ route.segmentCount }} {{ route.segmentCount === 1 ? "segment" : "segments" }}</span>
               <div class="gx-route-workspace__shortcuts"><button class="gx-btn gx-btn--tonal" :disabled="!route.segments.some(segment => hasVideo(segment.files))" @click="openRoute(route, 'footage')"><i class="bi bi-camera-video" aria-hidden="true"></i>Footage</button>

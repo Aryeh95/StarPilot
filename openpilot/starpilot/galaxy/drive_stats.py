@@ -561,6 +561,18 @@ class DriveStatsOwner:
       return {identifier: self._records[identifier]['startTime'] for identifier in route_ids
               if identifier in self._records and self._records[identifier].get('startTime') is not None}
 
+  def recording_metrics(self, route_ids) -> dict:
+    """Distance and engagement already analyzed for each route; listing recordings does not start analysis."""
+    with self._lock:
+      metrics = {}
+      for identifier in route_ids:
+        record = self._records.get(identifier)
+        if not record or record.get('distanceMeters') is None:
+          continue
+        metrics[identifier] = {key: record.get(key) for key in ('distanceMeters', 'durationSeconds', 'engagedPercent', 'aolPercent')}
+        metrics[identifier]['partial'] = bool(record.get('partial')) or not record.get('complete', True)
+      return metrics
+
   def diagnostics(self) -> dict:
     """Existing worker/cache state only; no routes, locations or new instrumentation."""
     with self._lock:

@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Lightweight Linux / WSL test runner for StarPilot Galaxy Python & HTTP suites.
 
-Runs Galaxy unit and HTTP server tests on a bare Linux / WSL Python 3.14+ install
-without requiring compiled C++ / Cython / pycapnp extensions:
-  wsl python3 openpilot/starpilot/galaxy/tests/run_wsl_tests.py
+Runs Galaxy unit and HTTP server tests without openpilot's compiled C++ / Cython / pycapnp extensions:
+  wsl python3 openpilot/starpilot/galaxy/tests/run_wsl_tests.py [test.module.or.Class ...]
+
+Needs Python 3.11+ with `pip install zstandard cryptography` (zstandard is optional on Python 3.14+,
+which ships compression.zstd; cryptography is needed by the HTTP server tests).
+
+Without pycapnp, logs are stood in for by JSON lines and Params by a small file-backed store. A pass
+here checks Galaxy's logic quickly; it does not prove real log decoding or the typed Params behavior,
+so run the full tests in a real openpilot environment before relying on a change.
 """
 
 from __future__ import annotations
@@ -215,7 +221,21 @@ except ImportError:
   class UnknownKeyName(Exception):
     pass
 
+  def _param_bytes(val) -> bytes:
+    if isinstance(val, bool):
+      return b'1' if val else b'0'
+    if isinstance(val, bytes):
+      return val
+    if isinstance(val, (dict, list)):
+      return json.dumps(val).encode()
+    if hasattr(val, 'isoformat'):
+      return val.isoformat().encode()
+    return str(val).encode()
+
   class _Params:
+    """Returns what a test stored (real Params decodes by key type) and mirrors every value to its file,
+    so code that reads params files directly (read_saved) sees the same value."""
+
     def __init__(self, d: str | None = None):
       self._dir = Path(d or (_TEMP_ROOT / 'params')) / 'd'
       self._dir.mkdir(parents=True, exist_ok=True)
@@ -224,29 +244,42 @@ except ImportError:
     def get_param_path(self, key: str | None = None) -> str:
       return str(self._dir / key) if key else str(self._dir)
 
-    def get(self, key: str, encoding: str | None = None, block: bool = False):
-      val = self._store.get(key)
+    def _file(self, key: str):
+      try:
+        return (self._dir / key).read_bytes()
+      except OSError:
+        return None
+
+    def get(self, key: str, encoding: str | None = None, block: bool = False, **_kwargs):
+      val = self._store[key] if key in self._store else self._file(key)
       if val is None or encoding is None:
         return val
       return val.decode(encoding) if isinstance(val, bytes) else str(val)
 
-    def get_bool(self, key: str) -> bool:
-      return bool(self._store.get(key, False))
+    def get_bool(self, key: str, block: bool = False, **_kwargs) -> bool:
+      val = self._store[key] if key in self._store else self._file(key)
+      if isinstance(val, bool):
+        return val
+      if isinstance(val, (bytes, str)):
+        return _param_bytes(val) == b'1'  # like real Params: only "1" is true
+      return bool(val)
 
-    def put(self, key: str, val) -> None:
+    def put(self, key: str, val, block: bool = False, **_kwargs) -> None:
       self._store[key] = val
+      (self._dir / key).write_bytes(_param_bytes(val))
 
-    def put_bool(self, key: str, val: bool) -> None:
-      self._store[key] = bool(val)
+    def put_bool(self, key: str, val: bool, block: bool = False, **_kwargs) -> None:
+      self.put(key, bool(val))
 
     def put_nonblocking(self, key: str, val) -> None:
-      self._store[key] = val
+      self.put(key, val)
 
     def put_bool_nonblocking(self, key: str, val: bool) -> None:
-      self._store[key] = bool(val)
+      self.put(key, bool(val))
 
-    def remove(self, key: str) -> None:
+    def remove(self, key: str, block: bool = False, **_kwargs) -> None:
       self._store.pop(key, None)
+      (self._dir / key).unlink(missing_ok=True)
 
     def check_key(self, key: str) -> bool:
       return True
@@ -283,7 +316,7 @@ except ImportError:
       self._kind = kind
       self.valid = valid
       self.logMonoTime = logMonoTime
-      if kind == 'onroadEvents':
+      if isinstance(payload, list) or kind == 'onroadEvents':
         setattr(self, kind, [_Struct(x) for x in (payload or [])])
       else:
         setattr(self, kind, _Struct(payload or {
@@ -300,7 +333,11 @@ except ImportError:
       serialized = [x.to_dict() for x in raw_payload] if isinstance(raw_payload, list) else raw_payload.to_dict()
       return (json.dumps({'k': self._kind, 'v': self.valid, 't': self.logMonoTime, 'p': serialized}) + '\n').encode()
 
-  messaging_mod.new_message = lambda kind, valid=True, size=None: _Event(kind, valid=valid)
+  def new_message(kind=None, size=None, *, valid=False, **_kwargs):
+    # like cereal: an optional list size as the second argument, and valid False unless asked
+    return _Event(kind, valid=valid, payload=[{} for _ in range(size)] if size is not None else None)
+
+  messaging_mod.new_message = new_message
   messaging_mod.SubMaster = _DummyAttr()
   messaging_mod.PubMaster = _DummyAttr()
   cereal_pkg.messaging = messaging_mod

@@ -229,7 +229,7 @@ CLUSTER_CONTROL_MASK = bytes.fromhex("ffffff80008001000000000000000000")
 
 
 def create_lfahda_cluster(packer, CAN, enabled, *, lfa_icon=None, stock_cluster=None, owned_lfa_status=False, legacy_lane_display=False,
-                          owned_popups=(3,)):
+                          owned_popups=(3,), hidden_popups=()):
   values = {
     "HDA_ICON": 1 if enabled else 0,
     "LFA_ICON": (2 if enabled else 0) if lfa_icon is None else lfa_icon,
@@ -239,7 +239,8 @@ def create_lfahda_cluster(packer, CAN, enabled, *, lfa_icon=None, stock_cluster=
     data = bytearray((old & ~owned) | (new & owned)
                      for old, new, owned in zip(stock_cluster, message[1], CLUSTER_CONTROL_MASK, strict=True))
     popup = stock_cluster[4] & 7
-    if (owned_lfa_status and popup in owned_popups) or (legacy_lane_display and popup in (3, 5, 6)):
+    # hidden_popups are cleared whatever the handover state; owned_popups only while openpilot owns it
+    if popup in hidden_popups or (owned_lfa_status and popup in owned_popups) or (legacy_lane_display and popup in (3, 5, 6)):
       data[4] &= 0xF8
     data[:2] = hkg_can_fd_checksum(message[0], None, data).to_bytes(2, "little")
     message = (message[0], bytes(data), message[2])

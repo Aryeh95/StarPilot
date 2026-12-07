@@ -649,7 +649,10 @@ class CarController(CarControllerBase):
                                                          stock_cluster=stock_cluster, owned_lfa_status=stock_popup_owned,
                                                          legacy_lane_display=sportage_legacy_display,
                                                          # the EV6 camera shows its handover fault as Check Highway Driving Assist
-                                                         owned_popups=(3, 4) if self.CP.carFingerprint == CAR.KIA_EV6 else (3,)))
+                                                         owned_popups=(3, 4) if self.CP.carFingerprint == CAR.KIA_EV6 else (3,),
+                                                         # and its own torque-based hands-off warning (5, then 6) while openpilot
+                                                         # steers smoothly; openpilot's driver monitoring stays the hands/attention check
+                                                         hidden_popups=(5, 6) if self.CP.carFingerprint == CAR.KIA_EV6 else ()))
 
     # blinkers
     if lka_steering and self.CP.flags & HyundaiFlags.CANFD_ENABLE_BLINKERS:

@@ -488,7 +488,7 @@ export const OnroadLayoutPage = {
       status: "idle", data: null, draft: null, needsReload: false, error: "", notice: "",
       profile: "large", scene: "general", selected: null, layerDrag: null, drag: null, discard: null, leavePresentation: null, removeConfirm: null, pipUnlocked: {}, pipUnlockConfirm: null, colorError: "", placementError: "",
       inspectorPanel: ["widgets", "edit", "road", "display"].includes(props.initialPanel) && !props.projection ? props.initialPanel : "widgets", showFavoriteZones: false, showEditingAids: loadAidsPreference(),
-      aboutOpen: false, tipsOpen: false, moreOpen: false, widgetsHelpOpen: false, stuck: { leaveBar: false, pinned: false, sections: false }, shrunk: false, touchArmed: null, openColor: null, art: { status: "idle", error: "", url: null, sprites: null }, backdrop: { status: "idle", error: "", url: null },
+      aboutOpen: false, tipsOpen: false, moreOpen: false, widgetsHelpOpen: false, stuck: { leaveBar: false, pinned: false, sections: false }, shrunk: false, touchArmed: null, openColor: null, art: { status: "idle", error: "", denied: false, url: null, sprites: null }, backdrop: { status: "idle", error: "", denied: false, url: null },
       hiddenPreviewWidgets: loadPreviewVisibility(props.projection), sceneHiddenPreviewWidgets: {}, snapEnabled: loadSnapPreference(), snapGuides: [], history: { undo: [], redo: [], group: null }
     })
     let deferred = null
@@ -551,7 +551,7 @@ export const OnroadLayoutPage = {
         return
       }
       if (!artFeed.active) artFeed.start()
-      const document = props.projection ? projectionPayload({document: state.draft}, state.data.metadata).document : layoutDocument(widgetArtDraft())
+      const document = props.projection ? projectionPayload({document: state.draft}, state.data.metadata).document : previewDocument(widgetArtDraft())
       artFeed.update(document, props.projection ? "projection" : state.profile, state.scene, !!state.drag || !!state.layerDrag)
     }, {flush: "sync"})
     // The real screen behind the arrangement: status border, road, alerts and sidebar, without the movable widgets.
@@ -610,8 +610,13 @@ export const OnroadLayoutPage = {
         ["Speed limit", scene => scene.id.startsWith("slc_")]].map(([label, test]) => ({ label, scenes: this.availableScenes.filter(test) }))
     },
     sceneBorder() { return previewScene(this.state.scene).border },
-    borderWidth() { return this.projection ? 100 : this.state.draft?.borderWidth ?? 100 },
-    borderStroke() { return Math.round((this.state.profile === "compact" ? 8 : 30) * this.borderWidth / 100) },
+    fallbackBorderStops() {
+      if (this.projection) return null
+      return { '#167f40': ['#D7FF60', '#65D527', '#07863C', '#0A3F25'], '#0abab5': ['#77FFF0', '#00CFD7', '#007FA4', '#07364D'],
+        '#da6f25': ['#FFDA65', '#FF9718', '#F34B0D', '#B92B0C'], '#ff69b4': ['#FFACDA', '#F16BB3', '#B84088', '#832667'] }[this.sceneBorder]
+    },
+    borderWidth() { return this.projection ? 100 : this.state.draft?.borderWidth ?? (this.state.profile === "compact" ? 80 : 100) },
+    borderStroke() { return Math.round((this.state.profile === "compact" ? 7 : 30) * this.borderWidth / 100) },
     borderInset() { return this.state.profile === "compact" ? this.borderStroke / 2 : this.borderStroke },
     expandedRoad() { return !this.projection && this.state.profile === "large" && this.displayValue("DeveloperSidebar") !== "On" },
     roadBounds() { return this.expandedRoad ? { ...this.profile.bounds, width: this.profile.bounds.width + 300 } : this.profile.bounds },
@@ -734,7 +739,9 @@ export const OnroadLayoutPage = {
           ? { x: (sprite.offsetX || 0) + ink[0] - 2, y: (sprite.offsetY || 0) + ink[1] - 2, width: ink[2] + 4, height: ink[3] + 4 }
           : { x: 0, y: -widget.visualInsetTop, width, height: height + widget.visualInsetTop + widget.visualInsetBottom }
         return {
-          ...widget, width, height, outline, ...(widget.iconSize ? { display: this.layout[widget.id].display } : {}),
+          ...widget, width, height, outline,
+          hitBands: sprite?.horizon && sprite.visible ? (sprite.hitBands || [[0, sprite.width]]).map(([x, width]) =>
+            ({ x: sprite.offsetX + x, y: sprite.offsetY, width, height: sprite.height })) : null, ...(widget.iconSize ? { display: this.layout[widget.id].display } : {}),
           ...(widget.kind === "uniden_alerts" ? { transparency: this.layout[widget.id].transparency, scale: this.layout[widget.id].scale } : {}),
           ...(widget.opacity ? { opacity: this.layout[widget.id].opacity } : {}),
           ...(widget.backgroundToggle ? { background: this.layout[widget.id].background } : {}),
@@ -1274,16 +1281,25 @@ export const OnroadLayoutPage = {
       if (!this.editable || this.projection || this.state.drag || this.state.layerDrag ||
           !Number.isInteger(value) || value < 50 || value > 100 || value % 5) return
       const before = clone(this.state.draft)
-      if (value === 100) delete this.state.draft.borderWidth
-      else this.state.draft.borderWidth = value
+      this.state.draft.borderWidth = value
       this.recordChange(before, "borderWidth")
       this.state.notice = ""
       showDraftChange()
     },
-    setReduceMotion(value) {
+    setBlindSpotLaneShading(enabled) {
+      if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) this.state.draft.blindSpotLaneShading = true
+      else delete this.state.draft.blindSpotLaneShading
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
+    setBigDisplayPreference(key, value) {
+      if (!['reduceMotion', 'centerSpeedDisplay'].includes(key)) return
       if (this.state.profile !== 'large' || !this.editable || this.projection || this.state.drag || this.state.layerDrag || typeof value !== 'boolean') return
       const before = clone(this.state.draft)
-      this.state.draft.reduceMotion = value
+      this.state.draft[key] = value
       this.recordChange(before)
       this.state.notice = ''
       showDraftChange()

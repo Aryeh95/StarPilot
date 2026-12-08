@@ -60,19 +60,19 @@ def test_closed_and_open_card_share_anchor_and_physically_scaled_targets(profile
   assert (first.bounds[2] - first.bounds[0]) / scale == pytest.approx(180 if profile == Profile.LARGE else 150)
   assert (first.bounds[3] - first.bounds[1]) / height_scale == pytest.approx(128 if profile == Profile.LARGE else 112)
   assert (last.bounds[0] - first.bounds[2]) / scale == pytest.approx(12)
-  assert (first.bounds[0] - after[0]) / scale == pytest.approx(8)
-  assert (after[2] - last.bounds[2]) / scale == pytest.approx(8)
+  assert (first.bounds[0] - after[0]) / scale == pytest.approx(3 if profile == Profile.COMPACT else 8)
+  assert (after[2] - last.bounds[2]) / scale == pytest.approx(3 if profile == Profile.COMPACT else 8)
   torque = current.customization['layouts'][str(profile)]['torque_bar']
   assert max(before[3], after[3]) <= torque['y']
   if profile == Profile.COMPACT:
-    assert after == (148., 8, 476., 160.)
-    assert after[0] > 146
+    assert after == (152., 2, 470., 154.)
+    assert after[0] >= current.customization['layouts']['compact']['max_speed']['x'] + 146
 
 
-@pytest.mark.parametrize('profile', list(Profile))
+@pytest.mark.parametrize(('profile', 'horizon'), [(Profile.COMPACT, False), (Profile.LARGE, False), (Profile.LARGE, True)])
 @pytest.mark.parametrize('wheel_confirmation', [False, True])
-def test_notice_footer_opens_choices_without_accepting_or_rejecting(profile, wheel_confirmation):
-  current = replace(state(), slc_wheel_confirmation_available=wheel_confirmation)
+def test_notice_footer_opens_choices_without_accepting_or_rejecting(profile, horizon, wheel_confirmation):
+  current = replace(state(), horizon_layout=horizon, slc_wheel_confirmation_available=wheel_confirmation)
   emitted = []
   touch = OnroadInput(emitted.append, profile)
   bounds = speed_limit_bounds(profile, current)
@@ -107,10 +107,10 @@ def test_accelerator_override_keeps_confirmation_visible(profile):
   assert manual_slc_confirmation(profile, current)
 
 
-@pytest.mark.parametrize('profile', list(Profile))
+@pytest.mark.parametrize(('profile', 'horizon'), [(Profile.COMPACT, False), (Profile.LARGE, False), (Profile.LARGE, True)])
 @pytest.mark.parametrize('action', [SlcActionKind.ACCEPT, SlcActionKind.REJECT])
-def test_touch_choice_remains_available_without_wheel_confirmation(profile, action):
-  current = replace(state(), slc_wheel_confirmation_available=False)
+def test_touch_choice_remains_available_without_wheel_confirmation(profile, horizon, action):
+  current = replace(state(), horizon_layout=horizon, slc_wheel_confirmation_available=False)
   emitted = []
   touch = OnroadInput(emitted.append, profile)
   tap_sign(touch, current)
@@ -156,7 +156,7 @@ def test_new_layouts_reject_torque_overlap_and_legacy_migration_is_targeted(prof
   original = deepcopy(doc)
   migrated = validate_document(doc)
   assert doc == original
-  assert migrated['version'] == 17
+  assert migrated['version'] == 19
   assert migrated['palette'] == doc['palette']
   assert migrated['layouts']['large']['current_speed'] == doc['layouts']['large']['current_speed']
   assert migrated['layouts'][str(profile)][owner]['y'] == default_document()['layouts'][str(profile)][owner]['y']

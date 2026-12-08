@@ -62,7 +62,7 @@ def test_native_prompt_art_parses_in_galaxy_and_reports_obscured_widgets(profile
   layout = document['layouts'][profile]
   if profile == 'compact':
     layout['max_speed']['enabled'] = False
-    layout['speed_limit'].update(x=200, y=16)
+    layout['speed_limit'].update(x=200, y=10)
     x, y, obscured = 200, 0, 'driver_monitor'
   else:
     layout['cruise_limits']['x'] = 600
@@ -216,7 +216,7 @@ def test_large_wheel_art_is_drawn_inside_its_crop_with_or_without_sidebar(monkey
                  'image_format', 'image_flip_vertical', 'image_crop', 'unload_image', 'draw_circle', 'draw_ring', 'draw_texture_pro'):
     monkeypatch.setattr(rl, method, Mock())
   pixels = np.zeros(192 * 192 * 4, dtype=np.uint8)
-  monkeypatch.setattr(rl, 'load_image_from_texture', Mock(return_value=NS(data=pixels)))
+  monkeypatch.setattr(renderer, 'load_render_target', Mock(return_value=NS(data=pixels)))
   monkeypatch.setattr(renderer, '_png_rgba', Mock(return_value=b'png'))
   state = renderer.sample_state('braking', document)
   canvas.render_widget_art(replace(state, appearance=replace(state.appearance, show_developer_sidebar=sidebar)), positions)
@@ -254,9 +254,73 @@ def test_starport_widgets_get_sprites_and_empty_ones_keep_the_sketch(monkeypatch
                  'image_format', 'image_flip_vertical', 'image_crop', 'unload_image'):
     monkeypatch.setattr(rl, method, Mock())
   # Only the nav card draws anything; every other StarPort widget comes back transparent.
-  monkeypatch.setattr(rl, 'load_image_from_texture', lambda texture: NS(data=np.full(1920 * 1080 * 4, 255 if drawn[-1] == 'nav_card' else 0, np.uint8)))
+  monkeypatch.setattr(renderer, 'load_render_target', lambda texture: NS(data=np.full(1920 * 1080 * 4, 255 if drawn[-1] == 'nav_card' else 0, np.uint8)))
   png = Mock(return_value=b'png')
   monkeypatch.setattr(renderer, '_png_rgba', png)
   canvas.render_widget_art(renderer.sample_state('general', document), layout['widgets'], general=True)
   assert 'nav_home' in drawn and 'nav_map' not in drawn
   assert set(png.call_args.kwargs['widget_art']['sprites']) == {'nav_card'}
+
+
+@pytest.mark.parametrize('sidebar', [False, True])
+def test_large_editor_divider_uses_the_same_saved_toggle_as_the_hud(sidebar):
+  import io
+  from PIL import Image
+  from openpilot.starpilot.ui.layout_preview_renderer import LayoutPreviewRenderer
+  from openpilot.starpilot.ui.raylib import rl
+
+  document = default_document()
+  owns_window = not rl.is_window_ready()
+  if owns_window:
+    rl.init_window(128, 128, 'Galaxy Horizon artwork')
+  render = LayoutPreviewRenderer()
+  try:
+    for enabled in (False, True):
+      if enabled:
+        document['centerSpeedDisplay'] = True
+      image = render({'document': {**document, 'developerSidebar': sidebar}, 'profile': 'large', 'scene': 'engaged', 'art': True})
+      with Image.open(io.BytesIO(image)) as sheet:
+        sprites = json.loads(sheet.info['starpilot-widget-art'])['sprites']
+      cluster = sprites['cruise_limits']
+      left = document['layouts']['large']['cruise_limits']['x'] + cluster['offsetX'] + cluster['hitBands'][0][0]
+      assert left == ((1860 if sidebar else 2160) // 2 - 3 if enabled else 356)
+      assert all(sprites[key]['horizon'] for key in ('current_speed', 'driver_monitor', 'torque_bar', 'steering_wheel', 'following_distance'))
+  finally:
+    render.close()
+    if owns_window:
+      rl.close_window()
+
+
+@pytest.mark.parametrize(('dx', 'dy', 'centered', 'number_left', 'unit_y'), [
+  (0, 0, False, 88, 252),
+  (60, 15, False, 148, 267),
+  (-180, 0, False, 30, 252),
+  (60, 15, True, 944, 266),
+])
+def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, centered, number_left, unit_y):
+  from dataclasses import replace
+  from types import SimpleNamespace
+  from unittest.mock import Mock
+  from openpilot.starpilot.ui import horizon
+  from openpilot.starpilot.ui.layout_preview_renderer import sample_state
+  from openpilot.starpilot.ui.onroad_customization import decode_document
+  from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud
+  from openpilot.starpilot.ui.presentation import FontRole, Profile
+  from openpilot.starpilot.ui.raylib import rl
+
+  document = default_document()
+  position = document['layouts']['large']['current_speed']
+  position['x'] += dx
+  position['y'] += dy
+  document['centerSpeedDisplay'] = centered
+  restored = decode_document(json.dumps(document).encode())
+  state = replace(sample_state('engaged', restored), horizon_layout=True, viewport_width=2160)
+  fonts = SimpleNamespace(profile=Profile.LARGE, vertical_ink=Mock(return_value=(0, 100)),
+                          horizontal_ink=Mock(return_value=(0, 99)),
+                          measure=Mock(return_value=SimpleNamespace(width=99)), draw=Mock())
+  label = Mock()
+  monkeypatch.setattr(horizon, 'label', label)
+  CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 2100, 1020), state)
+  assert [call.args[1] for call in fonts.draw.call_args_list] == [FontRole.BOLD, FontRole.BOLD]
+  assert fonts.draw.call_args.args[3] == number_left
+  assert label.call_args.args[2] == unit_y

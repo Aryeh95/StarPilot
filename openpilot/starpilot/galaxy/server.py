@@ -422,7 +422,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         params = Params()
         authority = context_source(params)
         server.layout_authority = authority
-        layout_source = OnroadLayoutOwner(params, authority.parked, lambda: authority.sample().cp)
+        layout_source = OnroadLayoutOwner(params, authority.configuration_allowed, lambda: authority.sample().cp)
       return layout_source
 
   def projection_layout_owner():
@@ -1944,7 +1944,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/starport/layout', '/api/starport/enable', '/api/starport/control', '/api/starport/pairing',
                       '/api/starport/logs/send', '/api/logs/stage',
                       '/api/starport/pairing/response', '/api/starport/pairing/cancel', '/api/starport/pairing/select',
-                      '/api/spotify/enable', '/api/spotify/key', '/api/spotify/preferences', '/api/spotify/control', '/api/spotify/maintenance',
+                      '/api/spotify/enable', '/api/spotify/key', '/api/spotify/preferences', '/api/spotify/test-alert',
+                      '/api/spotify/control', '/api/spotify/maintenance',
                       '/api/ui/layout', '/api/ui/layout/preview', '/api/favorites/slots',
                       '/api/maps/start', '/api/maps/cancel',
                         '/api/bluetooth/action', '/api/bluetooth/uniden', '/api/controllers/action',
@@ -2779,6 +2780,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             result = owner.enable(identity, payload['enabled'])
           elif path == '/api/spotify/key' and type(payload) is dict and set(payload) == {'key'}:
             result = owner.set_key(identity, payload['key'])
+          elif path == '/api/spotify/test-alert' and payload == {}:
+            result = owner.test_alert(identity)
           elif path == '/api/spotify/preferences' and type(payload) is dict:
             result = owner.save_preferences(identity, payload)
           elif path == '/api/spotify/control' and type(payload) is dict and set(payload) in ({'action'}, {'action', 'args'}):
@@ -2875,6 +2878,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           command, arguments = 'start', {}
         elif action == 'reset_handshake' and set(payload) == {'action'}:
           command, arguments = 'reset_handshake', {}
+        elif action == 'reset_touch' and set(payload) == {'action'}:
+          command, arguments = 'reset_touch', {}
         elif action == 'continue_ladder' and set(payload) == {'action'}:
           command, arguments = 'continue_ladder', {}
         elif action == 'dismiss_fix_suggestion' and set(payload) == {'action', 'rule'} and isinstance(payload['rule'], str):

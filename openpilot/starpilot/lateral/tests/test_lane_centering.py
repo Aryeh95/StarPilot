@@ -1289,3 +1289,22 @@ class TestAcquireTau(unittest.TestCase):
   def test_controlsd_uses_the_slower_acquire_only_for_the_ev6(self):
     source = (Path(__file__).parents[3] / "selfdrive/controls/controlsd.py").read_text()
     self.assertIn("acquire_tau=EV6_ACQUIRE_TAU if self.CP.carFingerprint == HYUNDAI_CAR.KIA_EV6 else ACQUIRE_TAU", source)
+
+
+class TestCenteredDamping(unittest.TestCase):
+  def test_reinforcement_is_reduced_but_needed_correction_is_preserved(self):
+    for speed, base, offset, damped in ((11., .001, .13, True), (16., -.0005, -.13, True),
+                                        (11., -.001, .13, False), (11., .001, .4, False),
+                                        (11., .005, .13, False), (25., .0002, .13, False)):
+      with self.subTest(speed=speed, base=base, offset=offset):
+        source = TestCurvePositionFeedback.source(-offset, base, authority=0.)
+        source = replace(source, speed_mps=speed, lateral_delay_s=.25)
+        with patch('openpilot.starpilot.lateral.lane_centering._damp_centering_reinforcement', side_effect=lambda correction, *_: correction):
+          baseline = TestCurvePositionFeedback.run_fresh(LaneCenteringController(), source, 80, following=False)
+        candidate = TestCurvePositionFeedback.run_fresh(LaneCenteringController(), source, 80, following=False)
+        self.assertGreater(abs(baseline.correction), 0.)
+        if damped:
+          self.assertLess(abs(candidate.correction), .5 * abs(baseline.correction))
+          self.assertGreater(candidate.correction * baseline.correction, 0.)
+        else:
+          self.assertEqual(candidate, baseline)

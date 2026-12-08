@@ -550,15 +550,15 @@ class SettingsGatewayTest(SettingsGatewayFixture):
       self.assertTrue(self.gateway.confirm(preview["intent"], self.session, self.generation))
       self.assertEqual(read_choice(self.params, "StarPilotDisplayPreferencesEnabled", large=False).value, 1)
 
-    corrupt = Path(self.params.get_param_path("EngageVolume"))
+    corrupt = Path(self.params.get_param_path("AccEngageVolume"))
     corrupt.write_bytes(b"bad")
     sounds = self.page("sounds")
-    engage = next(i for i, row in enumerate(sounds["rows"]) if row["label"] == "Engagement Chime")
+    engage = next(i for i, row in enumerate(sounds["rows"]) if row["label"] == "Cruise Engage / Disengage")
     self.assertEqual(sounds["rows"][engage]["repairValue"], "Auto")
     preview = self.gateway.preview(sounds["view"], engage, 1, self.session, self.generation)
     self.assertEqual(preview["proposed"], "Auto")
     self.assertTrue(self.gateway.confirm(preview["intent"], self.session, self.generation))
-    self.assertEqual(read_volume(self.params, "EngageVolume").value, AUTO)
+    self.assertEqual(read_volume(self.params, "AccEngageVolume").value, AUTO)
 
   def test_vision_source_choice_matches_native_diagnostic_gate(self):
     from opendbc.car import gen_empty_fingerprint
@@ -762,9 +762,10 @@ class SettingsGatewayTest(SettingsGatewayFixture):
   def test_conditional_intent_can_save_during_drive_and_rechecks_source(self):
     from openpilot.starpilot.conditional_mode.preferences import decode_preferences
     self.context.value.cp.pcmCruise = True  # Nidec still supports native long.
+    self.params.put_bool("ExperimentalMode", True, block=True)
     page = self.page("conditional")
-    self.assertEqual(page["rows"][0]["value"], "Automatic")
-    intent = self.gateway.preview(page["view"], 0, 1, self.session, self.generation)
+    self.assertEqual(page["rows"][0]["value"], "End to End")
+    intent = self.gateway.preview(page["view"], 0, 0, self.session, self.generation, value="Chill")
     self.assertIn("Chill", intent["question"])
     self.context.value = AuthorityContext(False, self.context.value.cp, b"verified-cp")
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
@@ -1789,12 +1790,13 @@ class SettingsHttpTest(SettingsHttpFixture):
   def test_conditional_mode_over_authenticated_loopback_http(self):
     from openpilot.starpilot.conditional_mode.preferences import decode_preferences
     self.context.value.cp.pcmCruise = True
+    self.params.put_bool("ExperimentalMode", True, block=True)
     cookie = self.login()
     status, page, _ = self.request("/api/settings/pages/conditional", cookie=cookie)
     self.assertEqual(status, 200)
-    self.assertEqual(page["rows"][0]["value"], "Automatic")
+    self.assertEqual(page["rows"][0]["value"], "End to End")
     status, preview, _ = self.request("/api/settings/preview", cookie=cookie,
-      payload={"view": page["view"], "row": 0, "direction": 1})
+      payload={"view": page["view"], "row": 0, "value": "Chill"})
     self.assertEqual(status, 200)
     self.assertIsNone(self.params.get("ConditionalModeConfig"))
     self.context.value = AuthorityContext(False, self.context.value.cp, self.context.value.cp_raw)

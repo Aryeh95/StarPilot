@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from openpilot.starpilot.ui.large_speed_geometry import CONFIRMATION_SCALE, PROMPT_SCALE
+from openpilot.starpilot.ui.large_speed_geometry import CONFIRMATION_SCALE, PROMPT_SCALE, SIGN_DX
 from openpilot.starpilot.ui.onroad_customization import default_document, validate_document
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadInput, manual_slc_confirmation, slc_controls, speed_limit_bounds
 from openpilot.starpilot.ui.presentation import Profile
@@ -127,7 +127,7 @@ def test_unavailable_confirmation_has_no_empty_chooser_or_action(profile, change
   tap_sign(touch, current)
   if change == 'sign_hidden':
     doc = deepcopy(current.customization)
-    key = 'cruise_limits' if profile == Profile.LARGE else 'speed_limit'
+    key = 'speed_limit'
     doc['layouts'][str(profile)][key]['enabled'] = False
     current = replace(current, customization=doc)
   elif change == 'automatic':
@@ -146,7 +146,7 @@ def test_unavailable_confirmation_has_no_empty_chooser_or_action(profile, change
 @pytest.mark.parametrize('profile', list(Profile))
 def test_new_layouts_reject_torque_overlap_and_legacy_migration_is_targeted(profile):
   doc = default_document()
-  owner = 'cruise_limits' if profile == Profile.LARGE else 'speed_limit'
+  owner = 'speed_limit'  # the sign owns its prompt on both screens
   doc['layouts'][str(profile)][owner]['y'] = 700 if profile == Profile.LARGE else 50
   with pytest.raises(ValueError, match='confirmation'):
     validate_document(doc)
@@ -156,7 +156,7 @@ def test_new_layouts_reject_torque_overlap_and_legacy_migration_is_targeted(prof
   original = deepcopy(doc)
   migrated = validate_document(doc)
   assert doc == original
-  assert migrated['version'] == 19
+  assert migrated['version'] == 20
   assert migrated['palette'] == doc['palette']
   assert migrated['layouts']['large']['current_speed'] == doc['layouts']['large']['current_speed']
   assert migrated['layouts'][str(profile)][owner]['y'] == default_document()['layouts'][str(profile)][owner]['y']
@@ -165,17 +165,17 @@ def test_new_layouts_reject_torque_overlap_and_legacy_migration_is_targeted(prof
 
 def test_large_confirmation_clears_the_taller_torque_arc_when_sidebar_is_hidden():
   doc = default_document()
-  doc['layouts']['large']['cruise_limits']['y'] = 550
+  doc['layouts']['large']['speed_limit']['y'] = 550
   with pytest.raises(ValueError, match='confirmation'):
     validate_document(doc)
-  doc['layouts']['large']['cruise_limits']['enabled'] = False
+  doc['layouts']['large']['speed_limit']['enabled'] = False
   assert validate_document(doc) == doc
 
 
 def test_large_sources_cannot_be_clipped_below_a_custom_confirmation():
   doc = default_document()
   doc['speedSources'] = True
-  doc['layouts']['large']['cruise_limits'].update(x=1520, y=790)
+  doc['layouts']['large']['speed_limit'].update(x=1520 + SIGN_DX, y=790)
   with pytest.raises(ValueError, match='confirmation'):
     validate_document(doc)
   doc['version'] = 11

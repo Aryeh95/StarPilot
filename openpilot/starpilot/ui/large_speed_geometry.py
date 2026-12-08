@@ -17,6 +17,11 @@ PADDING = 24
 
 LIMIT_RECTS = {'large': (318, 75, math.ceil(SIGN_WIDTH * LARGE_SIGN_SCALE), LIMIT_ROW_HEIGHT),
                'compact': (314, 10, SIGN_WIDTH, SIGN_HEIGHT)}
+# Large SET and the sign are separate widgets; SET's default corner, and how far right of it the sign sat when they
+# were one card. Layouts saved as one card place the sign this far from SET.
+SET_DEFAULT = (88, 75)
+SIGN_DX = LIMIT_RECTS['large'][0] - SET_DEFAULT[0]
+SET_WIDTH = SIGN_DX
 
 CONFIRMATION_SCALE = {'large': LARGE_SIGN_SCALE, 'compact': 1.0}
 # The open prompt's Accept/Reject buttons are sized for fingers, which do not change with viewing distance.
@@ -33,8 +38,8 @@ def confirmation_bounds(profile, x, y, *, opened=False):
   scale = CONFIRMATION_SCALE[profile]
   padding = 3 if profile == 'compact' else CONFIRMATION_PADDING
   width = 2 * padding + 2 * CONFIRMATION_BUTTON[profile] + CONFIRMATION_GAP if opened else 240
-  # Large starts where the sign's tap area does, clear of a three-digit SET.
-  left = x + 218 if profile == 'large' else x - 162 if opened else x - 100
+  # Large starts where the sign's tap area does.
+  left = x - 12 if profile == 'large' else x - 162 if opened else x - 100
   top = y - (12 if profile == 'large' else 8)
   # The large notice keeps its original spacing below a number on SET's row; its box is transparent.
   height = CONFIRMATION_HEIGHT[profile] if opened else (184 if profile == 'large' else 159)
@@ -65,7 +70,12 @@ def card_height(mode):
 
 
 def sources_extent(document):
-  """Extra height the cruise widget takes for speed-limit sources: a row in the card, or a small card of its own below."""
+  """Extra height the large sign takes for speed-limit sources: a row below it, or a small card of its own."""
   if document.get('speedSources') is not True:
     return 0
   return SOURCE_TOP - CARD_HEIGHT + SOURCE_ROW_HEIGHT + (GAP if document.get('speedSourcesCard') is True else 0)
+
+
+def sources_row_x(sign_x, left, right):
+  """The sources row is centered under the large sign and kept between left and right."""
+  return max(left, min(sign_x + LIMIT_RECTS['large'][2] / 2 - WIDTH / 2, right - WIDTH))

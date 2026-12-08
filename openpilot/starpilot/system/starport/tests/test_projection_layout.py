@@ -12,6 +12,7 @@ from openpilot.starpilot.system.starport.projection_layout import (
   PROJECTION_WIDGETS, NAV_CARD, NAV_MAP, FAVORITE_WIDGETS, BOOKMARK_WIDGET, CAR_EXIT, ACTION_WIDGETS, placement_size,
 )
 from openpilot.starpilot.ui.onroad_customization import CLOCK_WIDGET, MODE_WIDGET, STOPPED_TIMER_WIDGET, default_document, customization_metadata, NAV_CARD_SIZE
+from openpilot.starpilot.ui.large_speed_geometry import SIGN_DX
 from openpilot.starpilot.saved_document import commit_exact
 
 SCREEN = {'version': 1, 'width': 1280, 'height': 720, 'margin_width': 0,
@@ -88,13 +89,18 @@ class TestProjectionLayout(unittest.TestCase):
     bounds = layout_metadata(SCREEN)['bounds']
     bottom = bounds['y'] + bounds['height']
     document['widgets']['cruise_limits']['y'] = bottom - 132
+    del document['widgets']['speed_limit']  # one card with its sign until the sign became its own widget
     document['widgets']['speed_limit_actions'] = {'x': 250, 'y': 400, 'enabled': True}
-    document['widgetOrder'] = [*layout_metadata(SCREEN)['widgetOrder'][:-1], 'speed_limit_actions', 'car_exit']
+    document['widgetOrder'] = [*(key for key in layout_metadata(SCREEN)['widgetOrder'][:-1] if key != 'speed_limit'),
+                               'speed_limit_actions', 'car_exit']
     before = copy.deepcopy(document)
     migrated = validate_layout(document, SCREEN)
     self.assertEqual(document, before)
     self.assertEqual(migrated['version'], 7)
     self.assertEqual(migrated['widgets']['cruise_limits']['y'], bottom - 309)
+    # The sign stays where the card drew it.
+    self.assertEqual(migrated['widgets']['speed_limit'], {'x': migrated['widgets']['cruise_limits']['x'] + SIGN_DX,
+                                                          'y': bottom - 309, 'enabled': True})
     self.assertNotIn('speed_limit_actions', migrated['widgets'])
     self.assertEqual(migrated['widgetOrder'], layout_metadata(SCREEN)['widgetOrder'])
     self.assertEqual(validate_layout(migrated, SCREEN), migrated)
@@ -104,6 +110,7 @@ class TestProjectionLayout(unittest.TestCase):
     document['version'] = 5
     bottom = sum(layout_metadata(SCREEN)['bounds'][key] for key in ('y', 'height'))
     document['widgets']['cruise_limits']['y'] = bottom - 168
+    del document['widgets']['speed_limit']
     document['widgets']['speed_limit_actions'] = {'x': 250, 'y': 400, 'enabled': False}
     before = copy.deepcopy(document)
     migrated = validate_layout(document, SCREEN)
@@ -111,6 +118,7 @@ class TestProjectionLayout(unittest.TestCase):
     del expected['widgets']['speed_limit_actions']
     expected['version'] = 7
     expected['widgets']['cruise_limits']['y'] = bottom - 309
+    expected['widgets']['speed_limit'] = {'x': expected['widgets']['cruise_limits']['x'] + SIGN_DX, 'y': bottom - 309, 'enabled': True}
     self.assertEqual(document, before)
     self.assertEqual(migrated, expected)
     self.assertEqual(validate_layout(migrated, SCREEN), migrated)

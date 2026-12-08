@@ -32,7 +32,7 @@ def _center(fonts: BitmapFonts, text: str, role: FontRole, size: int, rect: rl.R
 
 
 class UnifiedSpeedWidget:
-  """The set speed with the latest limit beside it."""
+  """Large SET and the latest limit's sign, each at its own saved position."""
 
   def __init__(self, fonts: BitmapFonts):
     self.fonts = fonts
@@ -67,42 +67,53 @@ class UnifiedSpeedWidget:
         draw_text(self.fonts, text, role, font_size, box.x + (box.width - width) / 2, y, color)
 
   def render(self, content: rl.Rectangle, state: OnroadState) -> None:
-    from openpilot.starpilot.ui.large_speed_geometry import GAP, WIDTH, SOURCE_ROW_HEIGHT, SOURCE_TOP, card_height
-    from openpilot.starpilot.ui.onroad_customization import placement
+    """Both widgets, for callers that draw the speed group at once."""
+    if placement(state.customization, 'large', 'cruise_limits')['enabled']:
+      self.render_set_speed(content, state)
+    if placement(state.customization, 'large', 'speed_limit')['enabled']:
+      self.render_limit(content, state)
+
+  def render_set_speed(self, content: rl.Rectangle, state: OnroadState) -> None:
     shown = resolve_unified_speed(state)
-    if shown.mode == 'hidden':
+    if shown.mode in ('hidden', 'limit_only'):
       return
     saved = placement(state.customization, 'large', 'cruise_limits')
-    height = card_height(shown.mode)
-    rect = rl.Rectangle(saved['x'], saved['y'], WIDTH, height)
-    sources = state.customization.get('speedSources') is True
-    separate = state.customization.get('speedSourcesCard') is True
-    fill = rl.Color(*rgba(state.customization, 'cardFill', 'large', 'cruise_limits'))
-    border = rl.Color(*rgba(state.customization, 'cardBorder', 'large', 'cruise_limits'))
     text = rl.Color(*rgba(state.customization, 'text', 'large', 'cruise_limits'))
     centered = state.horizon_layout and state.customization.get('centerSpeedDisplay', False)
     horizon_max = centered or horizon_speed_group(Profile.LARGE, state)
-    if shown.mode != 'limit_only':
-      if horizon_max:
-        digits = len(str(round((state.display_speed_mps or 0) * (3.6 if state.metric else 2.2369362921))))
-        divider = round(state.viewport_width / 2) - 3 if centered else 356 + max(0, digits - 2) * 104
-        dy = 23 if centered else 0
-        rl.draw_rectangle(divider, 102 + dy, 6, 119, rl.Color(255, 255, 255, 167))
-        horizon.label('MAX', divider + 34, 112 + dy, 23, text)
-        horizon.label(shown.max_text, divider + 32, dy + (150 if shown.max_text != '–' else 177), 64 if shown.max_text != '–' else 10, text)
-      else:
-        draw_set_speed(self.fonts, shown, rect.x + 92, rect.y, text)
-      if label := set_speed_status(state, Profile.LARGE, shown):
-        center = divider + 80 if horizon_max else rect.x + 92
-        draw_set_status(self.fonts, label, center, (30 + dy if horizon_max else rect.y), OVERRIDE)
+    dy = 0
+    if horizon_max:
+      digits = len(str(round((state.display_speed_mps or 0) * (3.6 if state.metric else 2.2369362921))))
+      divider = round(state.viewport_width / 2) - 3 if centered else 356 + max(0, digits - 2) * 104
+      dy = 23 if centered else 0
+      rl.draw_rectangle(divider, 102 + dy, 6, 119, rl.Color(255, 255, 255, 167))
+      horizon.label('MAX', divider + 34, 112 + dy, 23, text)
+      horizon.label(shown.max_text, divider + 32, dy + (150 if shown.max_text != '–' else 177), 64 if shown.max_text != '–' else 10, text)
+    else:
+      draw_set_speed(self.fonts, shown, saved['x'] + 92, saved['y'], text)
+    if label := set_speed_status(state, Profile.LARGE, shown):
+      center = divider + 80 if horizon_max else saved['x'] + 92
+      draw_set_status(self.fonts, label, center, (30 + dy if horizon_max else saved['y']), OVERRIDE)
+
+  def render_limit(self, content: rl.Rectangle, state: OnroadState) -> None:
+    from openpilot.starpilot.ui.large_speed_geometry import GAP, WIDTH, SOURCE_ROW_HEIGHT, SOURCE_TOP, card_height, sources_row_x
+    shown = resolve_unified_speed(state)
+    if shown.mode == 'hidden':
+      return
     self.sign.render(state, defer_confirmation=True)
-    if sources:
-      row = rl.Rectangle(rect.x, rect.y + max(height, SOURCE_TOP) + (GAP if separate else 0), WIDTH, SOURCE_ROW_HEIGHT)
-      if separate:
-        draw_control_card(row, fill=fill, border=border, border_width=1, roundness=.2)
-      else:
-        rl.draw_line_ex(rl.Vector2(rect.x + 1, row.y), rl.Vector2(rect.x + WIDTH - 1, row.y), 1, border)
-      self._draw_sources(row, state)
+    if state.customization.get('speedSources') is not True:
+      return
+    saved = placement(state.customization, 'large', 'speed_limit')
+    separate = state.customization.get('speedSourcesCard') is True
+    fill = rl.Color(*rgba(state.customization, 'cardFill', 'large', 'speed_limit'))
+    border = rl.Color(*rgba(state.customization, 'cardBorder', 'large', 'speed_limit'))
+    x = sources_row_x(saved['x'], 30, state.viewport_width - 30)
+    row = rl.Rectangle(x, saved['y'] + max(card_height(shown.mode), SOURCE_TOP) + (GAP if separate else 0), WIDTH, SOURCE_ROW_HEIGHT)
+    if separate:
+      draw_control_card(row, fill=fill, border=border, border_width=1, roundness=.2)
+    else:
+      rl.draw_line_ex(rl.Vector2(row.x + 1, row.y), rl.Vector2(row.x + WIDTH - 1, row.y), 1, border)
+    self._draw_sources(row, state)
 
 
 class CurrentSpeedHud:

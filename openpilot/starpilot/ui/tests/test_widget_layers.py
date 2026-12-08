@@ -129,6 +129,9 @@ def test_renderer_dispatches_each_widget_in_saved_order(profile, viewport):
   for attr, key in [('unified_speed', 'cruise_limits'), ('current_speed', 'current_speed'), ('cem_gauge', 'cem_gauge'),
                     ('steering_wheel', 'steering_wheel'), ('torque_bar', 'torque_bar')]:
     setattr(view, attr, NS(render=lambda *args, key=key: seen.append(key)))
+  # Large SET and its sign are separate widgets drawn by one renderer.
+  view.unified_speed = NS(render_set_speed=lambda *args: seen.append('cruise_limits'),
+                          render_limit=lambda *args: seen.append('speed_limit'))
   view.compact_hud = NS(_speed_limit_sign=lambda state: seen.append('speed_limit'),
                         render_max_speed=lambda state: seen.append('max_speed'),
                         render_steering_wheel=lambda state: seen.append('steering_wheel'))

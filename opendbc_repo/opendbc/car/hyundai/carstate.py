@@ -21,7 +21,7 @@ from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.non_scc_aol import NonSccLkasSources, qualified as qualified_non_scc
+from opendbc.car.hyundai.non_scc_aol import NonSccLkasSources, early_kona_ev_label_profile, qualified as qualified_non_scc
 from opendbc.car.hyundai.gv70_camera_lead import GV70CameraLead, eligible as gv70_lead_eligible
 from opendbc.car.hyundai.ioniq6_bsm import CORNER_MAX_AGE_NS, Ioniq6BlindspotSources
 from opendbc.car.hyundai.ray_pedal import ray_pedal_enabled
@@ -67,6 +67,7 @@ def get_non_scc_cruise_signals(flags: int, car=None, car_fw=()) -> tuple[str, st
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
+    self.kona_label_pedal_guard = CP.carFingerprint == CAR.HYUNDAI_KONA_EV_2023_NON_SCC or early_kona_ev_label_profile(CP)
     self.non_scc_cruise_signals = (get_non_scc_cruise_signals(CP.flags, CP.carFingerprint, CP.carFw)
                                    if CP.flags & HyundaiFlags.NON_SCC else None)
     self.kona_lateral_armed = False
@@ -433,7 +434,7 @@ class CarState(CarStateBase):
     ret.buttonEvents = button_events
 
     ret.blockPcmEnable = not self.recent_button_interaction()
-    if self.CP.carFingerprint == CAR.HYUNDAI_KONA_EV_2023_NON_SCC:
+    if self.kona_label_pedal_guard:
       set_or_resume = next((not main and button in (Buttons.SET_DECEL, Buttons.RES_ACCEL)
                             for button, main in zip(reversed(self.cruise_buttons), reversed(self.main_buttons), strict=True)
                             if main or button in ENABLE_BUTTONS), False)
@@ -764,8 +765,24 @@ class CarState(CarStateBase):
         not any(name == "CRUISE_BUTTONS_ALT" for name, _ in msgs)):
       msgs.append(("CRUISE_BUTTONS_ALT", math.nan))
     cam_msgs.append(("ADAS_0x380", math.nan))
+    pt_signals = None
+    if ev6_eligible(CP) and CP.openpilotLongitudinalControl and not CP.pcmCruise and CP.safetyConfigs[-1].safetyParam in (0x15, 0x815):
+      pt_signals = {
+        "ACCELERATOR": ("ACCELERATOR_PEDAL", "GEAR"),
+        "ADAS_CMD_50_50ms": ("BCW_LtIndSta", "BCW_RtIndSta"),
+        "BLINKERS": ("LEFT_LAMP", "RIGHT_LAMP", "USE_ALT_LAMP", "LEFT_LAMP_ALT", "RIGHT_LAMP_ALT"),
+        "CRUISE_BUTTONS": ("CRUISE_BUTTONS", "ADAPTIVE_CRUISE_MAIN_BTN", "NORMAL_CRUISE_MAIN_BTN", "LDA_BTN", "LEFT_PADDLE"),
+        "CRUISE_BUTTONS_ALT": ("DISTANCE_UNIT",),
+        "DOORS_SEATBELTS": ("DRIVER_DOOR", "DRIVER_SEATBELT"),
+        "FR_CMR_02_100ms": ("ISLW_SpdCluMainDis", "ISLW_SysSta"),
+        "MANUAL_SPEED_LIMIT_ASSIST": ("MSLA_ENABLED",),
+        "MDPS": ("MDPS_StrTqSnsrVal", "MDPS_OutTqVal", "MDPS_LkaFailSta"),
+        "STEERING_SENSORS": ("STEERING_RATE", "STEERING_ANGLE"),
+        "TCS": ("DriverBraking", "ACCEnable", "ACC_REQ"),
+        "WHEEL_SPEEDS": ("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal"),
+      }
     return {
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN),
+      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN, signals=pt_signals),
       # Native CANParser accepts NaN to subscribe without a CAN-valid frequency gate.
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, CanBus(CP).CAM),
     }

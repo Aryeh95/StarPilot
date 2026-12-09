@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_circle_gradient_legacy, rl
 
 from opendbc.car.structs import car
 from openpilot.starpilot.conditional_mode.policy import ModeChoice
@@ -148,7 +148,7 @@ class CompactHudRenderer:
       try:
         rl.draw_circle_gradient(rl.Vector2(81 + mx, 81 + my), 81, shadow, rl.BLANK)
       except (RuntimeError, TypeError):
-        rl.draw_circle_gradient(int(81 + mx), int(81 + my), 81, shadow, rl.BLANK)
+        draw_circle_gradient_legacy(int(81 + mx), int(81 + my), 81, shadow, rl.BLANK)
       red, green, blue, alpha = rgba(state.customization, "text", "compact", "max_speed")
       color = rl.Color(red, green, blue, int(alpha * 0.9 * set_speed_alpha))
       speed_size = 112
@@ -173,6 +173,7 @@ class CompactHudRenderer:
     if ((state.alert.size == AlertSize.NONE or steer_warning) and wheel_alpha > 1 and
         placement(state.customization, "compact", "steering_wheel")["enabled"]):
       self.prepare()
+      assert self._wheel is not None
       size, _ = widget_size(state.customization, "compact", "steering_wheel")
       source = rl.Rectangle(0, 0, 50, 50)
       dest = rl.Rectangle(pos["x"] + size / 2, pos["y"] + size / 2 + wheel_y, size, size)
@@ -326,7 +327,9 @@ class MiciSidebarWidgets:
       if name in ('turn', 'speed'):
         draw(center, state)
       elif name == 'active':
-        draw(center, conditional_status(state)[2])
+        conditional = conditional_status(state)
+        if conditional is not None:
+          draw(center, conditional[2])
       else:
         draw(center)
     finally:
@@ -343,7 +346,7 @@ class MiciSidebarWidgets:
   def _gibbous_icon(self, rect: rl.Rectangle) -> None:
     if self._moon is None:
       self._moon = rl.load_texture(str(Path(__file__).with_name('assets') / 'waxing_gibbous.png'))
-    rl.draw_texture(self._moon, int(rect.x + rect.width/2 - 20), int(rect.y + rect.height/2 - 20), rl.WHITE)
+    rl.draw_texture_ex(self._moon, rl.Vector2(int(rect.x + rect.width/2 - 20), int(rect.y + rect.height/2 - 20)), 0., 1., rl.WHITE)
 
   def close(self):
     if self._moon is not None and rl.is_window_ready():
@@ -394,8 +397,9 @@ class MiciSidebarWidgets:
   def _curve_icon(self, rect: rl.Rectangle) -> None:
     if self._curve_texture is None:
       self._curve_texture = rl.load_texture(str(Path(__file__).with_name('assets') / 'curve_road.png'))
-    rl.draw_texture(self._curve_texture, int(rect.x + (rect.width - self._curve_texture.width) / 2),
-                    int(rect.y + (rect.height - self._curve_texture.height) / 2), rl.WHITE)
+    origin = rl.Vector2(int(rect.x + (rect.width - self._curve_texture.width) / 2),
+                        int(rect.y + (rect.height - self._curve_texture.height) / 2))
+    rl.draw_texture_ex(self._curve_texture, origin, 0., 1., rl.WHITE)
 
   def _lead_icon(self, rect: rl.Rectangle) -> None:
     draw_lead_icon(rect)

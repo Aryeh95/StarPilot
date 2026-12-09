@@ -86,7 +86,8 @@ class WaitTimeHelper:
   def _request(self, request: int, *, branch=None, commit=None, selected_commit=None) -> None:
     with self.request_lock:
       self.user_request = request
-      if request in (UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK, UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
+      if request in (UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK,
+                     UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
         if not isinstance(branch, str) or not isinstance(commit, str):
           raise ValueError("Update source identity is required")
         if request in (UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
@@ -690,16 +691,18 @@ class Updater:
     self.params.put_bool("UpdateAvailable", self.update_ready, block=True)
     write_time_to_param(self.params, 'UpdaterLastCheckTime')
 
-  def fast_update(self, branch: str, commit: str, selected_commit=None, *, rollback=False, versions_only=False, automatic=False, download_only=False, retry_conflict=False) -> str:
+  def fast_update(self, branch: str, commit: str, selected_commit=None, *, rollback=False, versions_only=False,
+                  automatic=False, download_only=False, retry_conflict=False) -> str:
     from openpilot.starpilot.drive_state.evidence import PhysicalSource
     from openpilot.starpilot.software.fast_update import fast_update
 
     pending = getattr(self, '_pending_conflict', None)
     self._pending_conflict = None
-    if retry_conflict and (pending is None or pending[:2] != (branch, commit)):
-      raise FastUpdateError('The update warning expired. Check for updates again.')
+    approved_conflict = None
     if retry_conflict:
-      selected_commit, rollback, automatic = pending[3:]
+      if pending is None or pending[:2] != (branch, commit):
+        raise FastUpdateError('The update warning expired. Check for updates again.')
+      approved_conflict, selected_commit, rollback, automatic = pending[2:]
     source = PhysicalSource()
 
     def parked():
@@ -761,7 +764,7 @@ class Updater:
       outcome = fast_update(Path(BASEDIR), branch, expected_commit=commit, params=self.params, parked=parked,
                          current_os=HARDWARE.get_os_version(), invalidate=invalidate, rollback=rollback, progress=installed_progress,
                          selected_commit=selected_commit, versions_only=versions_only,
-                         **({'approved_conflict': pending[2]} if retry_conflict else {}))
+                         **({'approved_conflict': approved_conflict} if approved_conflict is not None else {}))
       if retry_conflict and rollback:
         self.params.put_bool(AUTOMATIC_DOWNLOADS, False, block=True)
       return outcome
@@ -826,8 +829,14 @@ class Updater:
     # Validate using the running updater before checking out or executing any update.
     # A branch containing gitlinks or an invalid dependency manifest is not installable.
     fetched_commit = selected_commit or self.branches[branch]
-    if self._update_source is not None and official_origin(self._update_source):
-      run(['git', 'config', 'remote.origin.url', self._update_source], OVERLAY_MERGED)
+    restore_origin = None
+    if self._update_source is not None:
+      if self._require_forward_update and not official_origin(self._update_source):
+        installed_origin = run(['git', 'remote', 'get-url', 'origin'], BASEDIR).strip()
+        if official_origin(installed_origin):
+          restore_origin = installed_origin
+      if restore_origin is not None or official_origin(self._update_source):
+        run(['git', 'config', 'remote.origin.url', self._update_source], OVERLAY_MERGED)
     check_forward = self._require_forward_update and selected_commit is None and branch == self.get_branch(BASEDIR)
     run(['git', 'fetch', '--progress', '--depth=1', '--filter=blob:none', '--no-tags', '--no-recurse-submodules',
          'origin', f'+{fetched_commit}:refs/remotes/origin/{branch}'], OVERLAY_MERGED, progress=git_progress)
@@ -862,6 +871,8 @@ class Updater:
     ]
     r = [run(cmd, OVERLAY_MERGED, download=cmd[1] in ('checkout', 'reset'), progress=apply_progress) for cmd in cmds]
     validate_update_revision(OVERLAY_MERGED, "HEAD", branch)
+    if restore_origin is not None:
+      run(['git', 'config', 'remote.origin.url', restore_origin], OVERLAY_MERGED)
     cloudlog.info("git reset success: %s", '\n'.join(r))
 
     if AGNOS and not legacy_return:
@@ -936,7 +947,8 @@ def main() -> None:
       # Attempt an update
       exception = None
       fast_requested = requested in (
-        UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK, UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION,
+        UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK,
+        UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION,
       )
       try:
         if fast_requested:

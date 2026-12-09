@@ -1272,13 +1272,18 @@ def test_ev6_camera_release_while_openpilot_steers_is_a_handover(car, fault_afte
 @pytest.mark.parametrize('fault', ('none', 'late', 'camera', 'eps', 'host', 'crc'))
 def test_sportage_hybrid_warning_requires_a_healthy_handoff(clock, release, fault, alpha):
   from opendbc.car.hyundai.hyundaicanfd import create_steering_messages
+  from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
 
   cp = params(CAR.KIA_SPORTAGE_5TH_GEN, alpha=alpha, alternate=True)
   cp.flags = 0x240a
-  cp.alternativeExperience = 32 if alpha else 0
+  cp.alternativeExperience = 0
   cp.safetyConfigs[0].safetyParam = 0x82E if alpha else 0x82A
   ci = CarInterface(cp)
   source = ci.CS.stock_lfa_status
+  assert source.sportage_hybrid_handoff == (not alpha)
+  ci.CP.alternativeExperience = 32 if alpha else 0
+  VehicleStartupOwner().finalize_aol_configuration(ci)
+  assert source.sportage_hybrid_handoff
   packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
   bus = ci.CC.CAN
 

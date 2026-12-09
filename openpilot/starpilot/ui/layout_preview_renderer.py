@@ -21,7 +21,7 @@ from openpilot.starpilot.ui.layout_preview_transport import SCENES, validate_pre
 from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION
 from openpilot.starpilot.ui.developer_preview import OnroadVisualPreview
 from openpilot.starpilot.ui.onroad_customization import (camera_widgets, PROFILES, ROAD_BASE_WIDTH, RUNTIME_PREVIEW_WIDGETS, fit_to_road, placement,
-                                                         validate_document, widget_size)
+                                                         validate_document, widget_anchor_shift, widget_size)
 from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
 from openpilot.starpilot.curve_speed.status import CurveObservation
 from openpilot.starpilot.ui.onroad_state import ConditionalLead, speed_limit_bounds
@@ -42,6 +42,7 @@ CEM_SCENE_REASONS = {"cem_stop_light": "STOP LIGHT", "cem_lead": "LEAD", "cem_cu
 E2E_PREVIEW_REASONS = {"cem_stop_light": "Stopping", "cem_lead": "Lead vehicle", "cem_curve": "Curve"}
 IDLE_SECONDS = 30.0
 MAX_SHEET_WIDTH = 2048
+SPRITE_GUTTER = 2  # Keep browser filtering from picking up pixels from the next widget.
 ASSET_DIRECTORY = Path(__file__).parents[2] / "selfdrive/assets"
 
 
@@ -356,7 +357,7 @@ class _Canvas:
     live_state = state
     # Sprite crops use the saved 1860px road layout; the editor applies runtime anchor offsets.
     if self.profile == Profile.LARGE and self.viewport is None:
-      state = replace(state, viewport_width=1860)
+      state = replace(state, viewport_width=1860, customization=fit_to_road(state.customization, ROAD_BASE_WIDTH))
     self._settle(state)
     canvas_width, canvas_height = self.viewport or self.profile.size
     road_width = self.viewport[0] if self.viewport else state.viewport_width
@@ -372,16 +373,18 @@ class _Canvas:
       metadata = layout_metadata_for_viewport(self.viewport)['widgets']
       extra = {key: metadata[key] for key in SPRITE_WIDGETS if positions.get(key, {}).get('enabled')}
       keys = (*keys, *extra)
+    base_state, base_width = state, content.width
     for key in keys:
-      horizon_art = live_state.horizon_layout and key in (
-        'current_speed', 'cruise_limits', 'driver_monitor', 'following_distance', 'steering_wheel', 'torque_bar')
+      horizon_art = (self.profile == Profile.LARGE and key in ('current_speed', 'cruise_limits') or
+                     live_state.horizon_layout and key in ('driver_monitor', 'following_distance', 'steering_wheel', 'torque_bar'))
       if horizon_art:
         state = live_state
         content.width = state.viewport_width - 60
-      elif live_state.horizon_layout:
-        state = replace(live_state, viewport_width=ROAD_BASE_WIDTH)
-        content.width = ROAD_BASE_WIDTH - 60
-      position = positions[key]
+      else:
+        state = base_state
+        content.width = base_width
+      position = (state.customization['layouts']['large'][key]
+                  if horizon_art and self.viewport is None else positions[key])
       if key in extra:
         widget = extra[key]
         logical_width, logical_height = placement_size(key, widget, position)
@@ -400,6 +403,9 @@ class _Canvas:
         height = math.ceil(max(position['y'] + logical_height, area[3]) - crop_y)
         offset_x, offset_y = crop_x - position['x'], crop_y - position['y']
       if state.speed_limit.pending_speed_limit_mps is not None and (area := widget.get('confirmation')) is not None:
+        if key == 'cruise_limits':
+          from openpilot.starpilot.ui.large_speed_geometry import confirmation_footprint
+          area = confirmation_footprint('large', position)
         crop_x = math.floor(min(crop_x, position['x'] + area['x']))
         crop_y = math.floor(min(crop_y, position['y'] + area['y']))
         width = math.ceil(max(position['x'] + logical_width, position['x'] + area['x'] + area['width']) - crop_x)
@@ -438,20 +444,22 @@ class _Canvas:
         rl.end_texture_mode()
       image = load_render_target(self.target)
       try:
+        img_w, img_h = getattr(image, 'width', canvas_width), getattr(image, 'height', canvas_height)
         if horizon_art:
           # Horizon can place a widget outside its saved pre-Horizon layout box.
           rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
-          alpha = np.frombuffer(image.data, dtype=np.uint8, count=canvas_width * canvas_height * 4).reshape(canvas_height, canvas_width, 4)[:, :, 3]
+          full = np.frombuffer(image.data, dtype=np.uint8, count=img_w * img_h * 4).reshape(img_h, img_w, 4)
+          alpha = full[img_h - canvas_height:, :canvas_width, 3]
           cols, rows = np.flatnonzero(alpha.any(axis=0)), np.flatnonzero(alpha.any(axis=1))
           if cols.size:
             crop_x, crop_y = int(cols[0]), canvas_height - 1 - int(rows[-1])
             width, height = int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1)
           else:
             width = height = 1
-          shift = widget.get('anchorShift', 0) * (state.viewport_width - ROAD_BASE_WIDTH)
+          shift = widget_anchor_shift(state.customization, key) * (state.viewport_width - ROAD_BASE_WIDTH) if self.viewport is None else 0
           offset_x, offset_y = crop_x - position['x'] - shift, crop_y - position['y']
         # The render texture is bottom-up. Crop first so only the sprite is flipped.
-        rl.image_crop(image, rl.Rectangle(crop_x, canvas_height - crop_y - height, width, height))
+        rl.image_crop(image, rl.Rectangle(crop_x, img_h - crop_y - height, width, height))
         rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
         rl.image_flip_vertical(image)
         data = _straight_rgba(bytes(image.data[:width * height * 4]))
@@ -461,7 +469,7 @@ class _Canvas:
       if key in extra and not any(data[3::4]):
         continue
       if x + width > MAX_SHEET_WIDTH:
-        x, y, row_height = 0, y + row_height, 0
+        x, y, row_height = 0, y + row_height + SPRITE_GUTTER, 0
       sprites[key] = {'x': x, 'y': y, 'width': width, 'height': height, 'offsetX': offset_x, 'offsetY': offset_y,
                       'visible': any(data[3::4])}
       if horizon_art:
@@ -482,7 +490,7 @@ class _Canvas:
             ink_left, ink_right = self.fonts.horizontal_ink(text, role, size)
             left, right = min(left, max(0, math.floor(start + ink_left))), max(right, min(width, math.ceil(start + ink_right)))
         sprites[key]['ink'] = [left, int(rows[0]), right - left, int(rows[-1] - rows[0] + 1)]
-      x += width
+      x += width + SPRITE_GUTTER
       row_height = max(row_height, height)
       captures.append((key, data))
     sheet_width = max(slot['x'] + slot['width'] for slot in sprites.values())
@@ -591,7 +599,7 @@ class LayoutPreviewRenderer:
     if profile == Profile.LARGE and viewport is None:
       width = profile.size[0] - (SIDEBAR_WIDTH if sidebar else 0)
       # Widget art is cropped from the saved 1860px road, as the editor places each sprite itself.
-      document = fit_to_road(document, ROAD_BASE_WIDTH if payload.get('art') is True else width)
+      document = fit_to_road(document, width)
     state = sample_state(scene, document)
     if profile == Profile.LARGE and viewport is None:
       state = replace(state, viewport_width=width, horizon_layout=True, appearance=replace(state.appearance, show_developer_sidebar=sidebar))

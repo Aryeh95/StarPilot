@@ -1296,6 +1296,15 @@ export const OnroadLayoutPage = {
       this.state.notice = ''
       showDraftChange()
     },
+    setCameraShade(enabled) {
+      if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) delete this.state.draft.cameraShade
+      else this.state.draft.cameraShade = false
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
     setBigDisplayPreference(key, value) {
       if (!['reduceMotion', 'centerSpeedDisplay'].includes(key)) return
       if (this.state.profile !== 'large' || !this.editable || this.projection || this.state.drag || this.state.layerDrag || typeof value !== 'boolean') return

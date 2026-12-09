@@ -618,6 +618,10 @@ def validate_document(value):
     fields.add('blindSpotLaneShading')
     if type(value['blindSpotLaneShading']) is not bool:
       raise ValueError('Invalid blind-spot lane shading preference')
+  if 'cameraShade' in value:
+    fields.add('cameraShade')
+    if type(value['cameraShade']) is not bool:
+      raise ValueError('Invalid camera shade preference')
   if 'showMaxSpeed' in value:
     fields.add('showMaxSpeed')
     if type(value['showMaxSpeed']) is not bool:
@@ -862,6 +866,8 @@ def validate_document(value):
     result['clock24Hour'] = value['clock24Hour']
   if value.get('blindSpotLaneShading') is True:
     result['blindSpotLaneShading'] = True
+  if value.get('cameraShade') is False:
+    result['cameraShade'] = False  # stored only when the driver turns the shade off
   if 'showMaxSpeed' in value:
     result['showMaxSpeed'] = value['showMaxSpeed']
   if 'speedDisplayOffset' in value:

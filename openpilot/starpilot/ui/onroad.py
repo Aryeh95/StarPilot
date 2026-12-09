@@ -434,10 +434,14 @@ class OnroadView:
         self.camera_layer(road, state)
       elif self.background_layer is not None:
         self.background_layer(road, state)
-      draw_top_scrim(content)
-      if state.horizon_layout:
-        height = content.height * .46
-        horizon.draw_art('bottom-feather.png', rl.Rectangle(content.x, content.y + content.height - height, content.width, height))
+      # Shade the whole camera area: with a thinner border the road reaches past the content box, and shading only the
+      # content box left a brighter strip and a visible seam around the picture. The driver can turn the shade off.
+      shade = state.customization.get("cameraShade", True)
+      if shade:
+        draw_top_scrim(road)
+      if shade and state.horizon_layout:
+        height = road.height * .46
+        horizon.draw_art('bottom-feather.png', rl.Rectangle(road.x, road.y + road.height - height, road.width, height))
       ordered = bool(state.customization.get("widgetOrder", {}).get("large"))
       if ordered:
         self._ordered_widgets(content, state)

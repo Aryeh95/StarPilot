@@ -8,6 +8,8 @@ const document = { version:20, palette:{cardFill:"#000000A6",cardBorder:"#C4CDD0
 assert.equal(validDocument(document, metadata), true)
 for (const flag of [true, false]) assert.equal(validDocument({...document,speedSources:flag},metadata),true)
 for (const flag of [1, 0, null, "true", {}, []]) assert.equal(validDocument({...document,speedSources:flag},metadata),false)
+for (const flag of [true, false]) assert.equal(validDocument({...document,cameraShade:flag},metadata),true)
+for (const flag of [1, 0, null, "off"]) assert.equal(validDocument({...document,cameraShade:flag},metadata),false)
 for (const malformed of [null,undefined,[],1,"layout",{}]) assert.equal(validDocument(malformed,metadata),false)
 assert.equal(validDocument({...document,unexpected:true},metadata),false)
 assert.equal(validDocument({...document,layouts:null},metadata),false)

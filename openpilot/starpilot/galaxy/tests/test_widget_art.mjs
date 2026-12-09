@@ -32,12 +32,7 @@ for (const [id, offsetX, offsetY] of [['speed_limit', -182.5, -12.5], ['speed_li
   const native = {...meta, sprites: {[id]: {x:0,y:0,width:2,height:1,offsetX,offsetY,visible:false}}}
   assert.deepEqual(await widgetArtMetadata(image(native)), native)
 }
-// Large UI's sign is its own widget now; its taller tap area starts as far above it as the one-card art did.
-for (const offsetY of [-14, -19.5, -20]) {
-  const native = {...meta, sprites: {speed_limit: {x:0,y:0,width:2,height:1,offsetY}}}
-  assert.deepEqual(await widgetArtMetadata(image(native)), native)
-}
-for (const rect of [{offsetX:-193}, {offsetY:-20.01}, {visible:'false'}]) {
+for (const rect of [{offsetX:-193}, {offsetY:-14}, {visible:'false'}]) {
   await assert.rejects(widgetArtMetadata(image({...meta,sprites:{speed_limit:{x:0,y:0,width:2,height:1,...rect}}})))
 }
 for (const offsetY of [-19, -19.5, -20]) {

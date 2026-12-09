@@ -128,7 +128,7 @@ class OnroadFavorites:
         x, y = x - CEM_GAUGE_INSET[0], y - CEM_GAUGE_INSET[1]
         width, height = CEM_GAUGE_FRAME
       bounds[key] = x, y, width, height
-    self._protected = tuple(bounds[key] for key in ('current_speed', 'cruise_limits', 'speed_limit') if key in bounds)
+    self._protected = tuple(bounds[key] for key in ('current_speed', 'cruise_limits') if key in bounds)
     self._corner_obstacles = tuple(bounds.values())
 
   def _advance(self, now):

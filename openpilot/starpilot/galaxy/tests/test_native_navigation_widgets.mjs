@@ -27,8 +27,8 @@ print(json.dumps(documents))
 `], { encoding: "utf8" }))
 for (const document of signalEdges) assert.equal(validDocument(document, data.metadata), true)
 assert.equal(validSnapshot(data), true)
-assert.equal(data.document.version, 20)
-for (const version of [9, 10, 15, 16, 17, 18, 19, 21]) {
+assert.equal(data.document.version, 19)
+for (const version of [9, 10, 15, 16, 17, 18, 20]) {
   assert.equal(validSnapshot({ ...data, document: { ...data.document, version } }), false)
   assert.equal(validSnapshot({ ...data, defaults: { ...data.defaults, version } }), false)
 }
@@ -49,7 +49,7 @@ for (const [sidebar, y, height] of [["On", 900, 150], ["Off", 880, 170]]) {
     excludes:data.metadata.profiles.large.inputZones[0].excludes }])
 }
 vm.state.draft = structuredClone(data.document)
-for (const id of ['current_speed', 'cruise_limits', 'speed_limit', 'steering_wheel', 'driver_monitor'])
+for (const id of ['current_speed', 'cruise_limits', 'steering_wheel', 'driver_monitor'])
   assert(vm.favoriteZones[0].excludes.includes(id))
 for (const id of ['nav_map', 'pip_left', 'pip_right', 'torque_bar']) assert(!vm.favoriteZones[0].excludes.includes(id))
 assert.deepEqual(vm.quickSelectShelves.map(({x,y,width,height}) => [x,y,width,height]), [[30,842,656,208], [30,378,208,672]])
@@ -112,35 +112,25 @@ assert.equal(vm.layout.nav_map.opacity, 35)
 assert.equal(validSnapshot({ ...data, document: vm.state.draft }), true)
 
 // Use actual native geometry for source growth, bounds, and the transient timer.
-// Sources hang under the large sign, which is its own widget beside SET.
-assert.equal(data.metadata.profiles.large.widgets.cruise_limits.sourcesExtent, undefined)
-assert.deepEqual(data.metadata.profiles.large.widgets.speed_limit.sourcesExtent, {inline:114, card:122})
+assert.deepEqual(data.metadata.profiles.large.widgets.cruise_limits.sourcesExtent, {inline:114, card:122})
 vm.state.draft = structuredClone(data.document)
 vm.state.selected = "cruise_limits"
 vm.setSpeedSources("speedSources", true)
-assert.notEqual(vm.state.draft.speedSources, true) // only from the sign's own panel
-vm.state.selected = "speed_limit"
-vm.setSpeedSources("speedSources", true)
 vm.setSpeedSources("speedSourcesCard", true)
-assert.equal(vm.layout.speed_limit.y, 75)
 assert.equal(vm.layout.cruise_limits.y, 75)
 vm.setSpeedSources("speedSources", false)
 const overlapping = structuredClone(data.document)
-overlapping.layouts.large.speed_limit.y = 550
+overlapping.layouts.large.cruise_limits.y = 550
 assert.equal(validDocument(overlapping, data.metadata), false)
-// SET moves on its own; it no longer carries the prompt.
-const setOnly = structuredClone(data.document)
-setOnly.layouts.large.cruise_limits.y = 550
-assert.equal(validDocument(setOnly, data.metadata), true)
 // Disable torque while testing sources at the lower screen edge.
 vm.layout.torque_bar.enabled = false
-vm.layout.speed_limit.x = 1530
-vm.layout.speed_limit.y = 690
+vm.layout.cruise_limits.x = 1300
+vm.layout.cruise_limits.y = 690
 vm.setSpeedSources("speedSources", true)
-assert.equal(vm.layout.speed_limit.y, 1050 - vm.profile.widgets.speed_limit.height)
+assert.equal(vm.layout.cruise_limits.y, 1050 - vm.profile.widgets.cruise_limits.height)
 assert.equal(validDocument(vm.state.draft, data.metadata), true)
 const beyondNewPromptWidth = JSON.parse(JSON.stringify(vm.state.draft))
-beyondNewPromptWidth.layouts.large.speed_limit.x = 1660
+beyondNewPromptWidth.layouts.large.cruise_limits.x = 1430
 assert.equal(validDocument(beyondNewPromptWidth, data.metadata), false)
 vm.setSpeedSources("speedSources", false)
 const signal = vm.profile.widgets.network_signal, signalBounds = signal.bounds || vm.profile.bounds

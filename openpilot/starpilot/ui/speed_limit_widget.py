@@ -117,8 +117,8 @@ def set_speed_status(state, profile, shown):
 
 
 def set_speed_visible(state, profile):
-  return (state.customization.get('showMaxSpeed', True) and placement(state.customization, profile, 'cruise_limits')['enabled']
-          if profile == Profile.LARGE else placement(state.customization, profile, 'max_speed')['enabled'])
+  return (state.customization.get('showMaxSpeed', True) if profile == Profile.LARGE else
+          placement(state.customization, profile, 'max_speed')['enabled'])
 
 
 class SpeedLimitWidget:

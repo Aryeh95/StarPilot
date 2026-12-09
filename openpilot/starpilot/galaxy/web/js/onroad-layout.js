@@ -594,12 +594,11 @@ export const OnroadLayoutPage = {
     saveAvailable() { return !!this.state.data?.editable && !this.state.error && !this.state.needsReload && this.dirty && !this.state.drag && !this.state.layerDrag },
     canSavePending() { return this.saveAvailable && !this.busy },
     profile() {
-      const profile = this.state.data?.metadata.profiles[this.state.profile]
-      // Speed-limit sources draw as a row or a small card under the large sign, so its box grows to match.
-      const id = Object.keys(profile?.widgets || {}).find(key => profile.widgets[key].sourcesExtent), sign = profile?.widgets?.[id]
-      if (!sign || this.state.draft?.speedSources !== true) return profile
-      const grow = this.state.draft.speedSourcesCard === true ? sign.sourcesExtent.card : sign.sourcesExtent.inline
-      return { ...profile, widgets: { ...profile.widgets, [id]: { ...sign, height: sign.height + grow } } }
+      const profile = this.state.data?.metadata.profiles[this.state.profile], cruise = profile?.widgets?.cruise_limits
+      // Speed-limit sources draw inside the cruise card or as a small card under it, so its box grows to match.
+      if (!cruise?.sourcesExtent || this.state.draft?.speedSources !== true) return profile
+      const grow = this.state.draft.speedSourcesCard === true ? cruise.sourcesExtent.card : cruise.sourcesExtent.inline
+      return { ...profile, widgets: { ...profile.widgets, cruise_limits: { ...cruise, height: cruise.height + grow } } }
     },
     // Only the scenes that look different on this screen.
     availableScenes() {
@@ -630,7 +629,7 @@ export const OnroadLayoutPage = {
     quickSelectShelves() {
       if (this.projection || this.state.profile !== 'large') return []
       return (this.profile?.quickSelectShelves || []).map(zone => ({ ...zone,
-        conflicts: ['current_speed', 'cruise_limits', 'speed_limit'].filter(id => {
+        conflicts: ['current_speed', 'cruise_limits'].filter(id => {
           const widget = this.widgets.find(widget => widget.id === id)
           const at = this.layout?.[id]
           if (!widget || !at?.enabled) return false
@@ -1360,12 +1359,12 @@ export const OnroadLayoutPage = {
       showDraftChange()
     },
     setSpeedSources(key, value) {
-      if (!this.editable || this.state.drag || this.state.layerDrag || !this.selectedWidget?.sourcesExtent ||
+      if (!this.editable || this.state.drag || this.state.layerDrag || this.selectedWidget?.kind !== "cruise_limits" ||
         !["speedSources", "speedSourcesCard"].includes(key)) return
       const before = clone(this.state.draft)
       this.state.draft[key] = value === true
-      // The sign's box grows with its sources; keep it on screen.
-      const id = this.state.selected, card = this.layout[id], limits = placementLimits(this.limitProfile, id, this.layout)
+      // The card grows with its sources; keep it on screen.
+      const card = this.layout.cruise_limits, limits = placementLimits(this.limitProfile, "cruise_limits", this.layout)
       card.y = Math.max(limits.minY, Math.min(card.y, limits.maxY))
       this.recordChange(before)
       this.state.notice = ""

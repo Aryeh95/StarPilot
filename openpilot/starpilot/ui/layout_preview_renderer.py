@@ -374,7 +374,7 @@ class _Canvas:
       keys = (*keys, *extra)
     for key in keys:
       horizon_art = live_state.horizon_layout and key in (
-        'current_speed', 'cruise_limits', 'speed_limit', 'driver_monitor', 'following_distance', 'steering_wheel', 'torque_bar')
+        'current_speed', 'cruise_limits', 'driver_monitor', 'following_distance', 'steering_wheel', 'torque_bar')
       if horizon_art:
         state = live_state
         content.width = state.viewport_width - 60
@@ -392,7 +392,7 @@ class _Canvas:
       crop_y = max(0, math.floor(position['y'] - widget.get('visualInsetTop', 0)))
       offset_x, offset_y = crop_x - position['x'], crop_y - position['y']
       width, height = math.ceil(logical_width - offset_x), math.ceil(logical_height - offset_y)
-      if (key == 'speed_limit' and
+      if (key == ('speed_limit' if self.profile == Profile.COMPACT else 'cruise_limits') and
           state.speed_limit.pending_speed_limit_mps is None and (area := speed_limit_bounds(self.profile, state)) is not None):
         # The existing padded touch area includes the raised and SET-limited outlines.
         crop_x, crop_y = max(0, math.floor(min(crop_x, area[0]))), max(0, math.floor(min(crop_y, area[1])))
@@ -405,13 +405,6 @@ class _Canvas:
         width = math.ceil(max(position['x'] + logical_width, position['x'] + area['x'] + area['width']) - crop_x)
         height = math.ceil(max(position['y'] + logical_height, position['y'] + area['y'] + area['height']) - crop_y)
         offset_x, offset_y = crop_x - position['x'], crop_y - position['y']
-      if self.profile == Profile.LARGE and key == 'speed_limit' and state.customization.get('speedSources') is True:
-        # The source row is centered under the sign and can reach past either side of it.
-        from openpilot.starpilot.ui.large_speed_geometry import WIDTH as SOURCES_WIDTH, sources_row_x
-        row_x = sources_row_x(position['x'], 30, state.viewport_width - 30)
-        right = max(crop_x + width, math.ceil(row_x + SOURCES_WIDTH))
-        crop_x = max(0, math.floor(min(crop_x, row_x)))
-        width, offset_x = right - crop_x, crop_x - position['x']
       if self.profile == Profile.COMPACT and key == 'speed_limit' and 0 <= crop_y < canvas_height:
         height = min(height, canvas_height - crop_y)
       if horizon_art:

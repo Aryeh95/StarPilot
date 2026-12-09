@@ -363,9 +363,7 @@ class OnroadView:
           submit("car_exit", lambda: exit_layer(state))
       if state.alert.size != AlertSize.FULL:
         if placement(state.customization, profile, "cruise_limits")["enabled"]:
-          submit("cruise_limits", lambda: self.unified_speed.render_set_speed(content, state))
-        if placement(state.customization, profile, "speed_limit")["enabled"]:
-          submit("speed_limit", lambda: self.unified_speed.render_limit(content, state))
+          submit("cruise_limits", lambda: self.unified_speed.render(content, state))
         if gauge := getattr(self, "cem_gauge", None):
           submit("cem_gauge", lambda: gauge.render(state))
       if placement(state.customization, profile, "current_speed")["enabled"]:
@@ -410,7 +408,7 @@ class OnroadView:
         continue
       if draw := callbacks.get(key):
         draw()
-    if pending and (only_widget is None or only_widget == 'speed_limit') and not driver_camera:
+    if pending and (only_widget is None or only_widget == ('cruise_limits' if large else 'speed_limit')) and not driver_camera:
       self._slc_actions(state)
 
   def _legacy_pip_layer(self, state):
@@ -452,7 +450,8 @@ class OnroadView:
         if map_layer is not None and state.alert.size != AlertSize.FULL:
           map_layer(content, state)
         if state.alert.size != AlertSize.FULL:
-          self.unified_speed.render(content, state)
+          if placement(state.customization, "large", "cruise_limits")["enabled"]:
+            self.unified_speed.render(content, state)
           if gauge := getattr(self, "cem_gauge", None):
             gauge.render(state)
         if placement(state.customization, "large", "current_speed")["enabled"]:

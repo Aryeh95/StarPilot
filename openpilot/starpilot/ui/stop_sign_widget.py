@@ -13,7 +13,7 @@ from openpilot.starpilot.ui.speed_limit_widget import draw_line, draw_text, sign
 
 
 def stop_sign_bounds(profile: Profile, state):
-  widget = 'speed_limit'
+  widget = 'speed_limit' if profile == Profile.COMPACT else 'cruise_limits'
   if not placement(state.customization, profile, widget)['enabled']:
     return None
   x, y, width, _ = LIMIT_RECTS[profile]

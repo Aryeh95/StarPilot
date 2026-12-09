@@ -163,7 +163,7 @@ class TestSlcTouch(unittest.TestCase):
       x, y = (left + right) / 2, (top + bottom) / 2
       touch.press(x, y, current)
       document = copy.deepcopy(current.customization)
-      document['layouts'][str(profile)]['speed_limit']['x'] += 1
+      document['layouts'][str(profile)]['cruise_limits' if profile == Profile.LARGE else 'speed_limit']['x'] += 1
       touch.release(x, y, replace(current, customization=document))
       self.assertFalse(emitted)
 

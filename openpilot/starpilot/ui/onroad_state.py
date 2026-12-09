@@ -294,6 +294,7 @@ class OnroadRequest:
 
 def manual_slc_confirmation(profile: Profile, state: OnroadState) -> bool:
   obs = state.speed_limit
+  widget = 'speed_limit' if profile == Profile.COMPACT else 'cruise_limits'
   return bool((state.longitudinal_active or state.longitudinal_overridden) and
               state.alert.size == AlertSize.NONE and
               (profile != Profile.COMPACT or not state.reverse_driver_camera and state.appearance.camera_view != CameraViewChoice.DRIVER) and
@@ -301,7 +302,7 @@ def manual_slc_confirmation(profile: Profile, state: OnroadState) -> bool:
               obs.pending_speed_limit_mps is not None and obs.pending_speed_limit_mps > 0 and
               obs.session_id and obs.decision_id and obs.decision_id > 0 and
               obs.presentation_id is not None and obs.presentation_id > 0 and
-              placement(state.customization, profile, 'speed_limit')['enabled'])
+              placement(state.customization, profile, widget)['enabled'])
 
 
 def slc_accept_available(state: OnroadState) -> bool:
@@ -362,8 +363,8 @@ SIGN_PADDING = {Profile.LARGE: (19, 26), Profile.COMPACT: (12, 8)}
 
 
 def horizon_speed_group(profile, state):
-  return (profile == Profile.LARGE and state.horizon_layout and offset(state.customization, profile, 'cruise_limits') == (0, 0) and
-          offset(state.customization, profile, 'speed_limit') == (0, 0) and not state.customization.get('speedSources'))
+  return (profile == Profile.LARGE and state.horizon_layout and
+          offset(state.customization, profile, 'cruise_limits') == (0, 0) and not state.customization.get('speedSources'))
 
 
 def speed_limit_bounds(profile: Profile, state: OnroadState) -> tuple[float, float, float, float] | None:
@@ -371,7 +372,7 @@ def speed_limit_bounds(profile: Profile, state: OnroadState) -> tuple[float, flo
   if (displayed_limit_mps(state.speed_limit) is None or
       not state.appearance.show_speed_limit_sign and not state.speed_limit.action_enabled):
     return None
-  widget = 'speed_limit'
+  widget = 'speed_limit' if profile == Profile.COMPACT else 'cruise_limits'
   saved = placement(state.customization, profile, widget)
   if not saved['enabled']:
     return None

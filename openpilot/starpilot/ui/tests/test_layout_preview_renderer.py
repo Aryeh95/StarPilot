@@ -119,8 +119,8 @@ class LayoutPreviewRendererTests(unittest.TestCase):
     document = default_document()
     from openpilot.starpilot.ui.large_speed_geometry import confirmation_footprint
     area = confirmation_footprint('large')
-    card = max(widget_size(document, 'large', 'speed_limit')[0], area['x'] + area['width'])
-    document['layouts']['large']['speed_limit']['x'] = 2130 - card
+    card = max(widget_size(document, 'large', 'cruise_limits')[0], area['x'] + area['width'])
+    document['layouts']['large']['cruise_limits']['x'] = 2130 - card
     document['layouts']['large']['steering_wheel']['x'] = -270
     with patch('openpilot.starpilot.ui.layout_preview_renderer.rl.is_window_ready', return_value=True), \
          patch('openpilot.starpilot.ui.layout_preview_renderer._Canvas') as canvas_type:
@@ -135,7 +135,7 @@ class LayoutPreviewRendererTests(unittest.TestCase):
         state = call.call_args.args[0]
         large = state.customization['layouts']['large']
         self.assertEqual(state.viewport_width, viewport)
-        self.assertEqual(large['speed_limit']['x'], 2130 - card if width == 2160 else 1830 - card)
+        self.assertEqual(large['cruise_limits']['x'], 2130 - card if width == 2160 else 1830 - card)
         self.assertEqual(large['steering_wheel']['x'], -270 if width == 2160 else 30)
       renderer.close()
 

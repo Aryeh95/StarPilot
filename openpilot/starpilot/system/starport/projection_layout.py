@@ -15,7 +15,7 @@ from openpilot.starpilot.ui.onroad_stopped_timer import timer_size
 from openpilot.starpilot.ui.onroad_torque_geometry import maximum_footprint
 from openpilot.starpilot.ui.onroad_customization import (SPEED_LAYOUT_V7, migrate_speed_layout, migrate_large_sign_layout,
                                                         migrate_confirmation_layout)
-from openpilot.starpilot.ui.large_speed_geometry import SIGN_DX, sources_extent
+from openpilot.starpilot.ui.large_speed_geometry import sources_extent
 
 MAX_BYTES = 16384
 DOCUMENT_KEY = 'projection'
@@ -231,15 +231,6 @@ def validate_layout(value, screen):
   return validate_layout_for_viewport(value, (geometry.logical_width, geometry.logical_height))
 
 
-def _sign_from_set(at, widget, bounds):
-  """Layouts saved before the sign was its own widget drew it SIGN_DX right of SET."""
-  if (type(at) is not dict or type(at.get('enabled')) is not bool or
-      any(type(at.get(axis)) not in (int, float) or not math.isfinite(at[axis]) for axis in ('x', 'y'))):
-    return at
-  return {'x': max(bounds['x'], min(at['x'] + SIGN_DX, bounds['x'] + bounds['width'] - widget['width'])),
-          'y': max(bounds['y'], min(at['y'], bounds['y'] + bounds['height'] - widget['height'])), 'enabled': at['enabled']}
-
-
 def validate_layout_for_viewport(value, viewport, *, _legacy_geometry=False):
   metadata = layout_metadata_for_viewport(viewport)
   if type(value) is dict and type(value.get('widgets')) is dict and 'speed_limit_actions' in value['widgets']:
@@ -250,8 +241,6 @@ def validate_layout_for_viewport(value, viewport, *, _legacy_geometry=False):
   if type(value) is dict and type(value.get('version')) is int and value['version'] == 1 and not _legacy_geometry:
     result = validate_layout_for_viewport(value, viewport, _legacy_geometry=True)
     migrate_speed_layout(result['widgets'], 'large', metadata['bounds'], widgets=metadata['widgets'])
-    if 'speed_limit' not in value['widgets']:
-      result['widgets'].pop('speed_limit')  # derived again from the migrated SET
     result['version'] = 2
     return validate_layout_for_viewport(result, viewport)
   fields = {'version', 'canvas', 'widgets'}
@@ -261,8 +250,7 @@ def validate_layout_for_viewport(value, viewport, *, _legacy_geometry=False):
       type(value['version']) is not int or value['version'] not in (1, 2, 3, 4, 5, 6, 7) or
       value['canvas'] != {key: metadata[key] for key in ('width', 'height')} or
       type(value['widgets']) is not dict or not set(value['widgets']) <= set(metadata['widgets']) or
-      not set(metadata['widgets']) - set(value['widgets']) <= {CEM_GAUGE_WIDGET, MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET, 'speed_limit',
-                                                               *PROJECTION_WIDGETS}):
+      not set(metadata['widgets']) - set(value['widgets']) <= {CEM_GAUGE_WIDGET, MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET, *PROJECTION_WIDGETS}):
     raise ValueError('Projection layout does not match saved screen')
   result = copy.deepcopy(value)
   if 'clock24Hour' in value and type(value['clock24Hour']) is not bool:
@@ -277,16 +265,11 @@ def validate_layout_for_viewport(value, viewport, *, _legacy_geometry=False):
                            (field == 'speedAlign' and value[field] not in SPEED_ALIGNMENTS)):
       raise ValueError('Invalid projection display setting')
     result.setdefault(field, default)
-  derived_sign = 'speed_limit' not in value['widgets']
   for key in set(metadata['widgets']) - set(value['widgets']):
-    result['widgets'][key] = (_sign_from_set(result['widgets'].get('cruise_limits'), metadata['widgets'][key], metadata['bounds'])
-                              if key == 'speed_limit' else dict(metadata['widgets'][key]['default']))
+    result['widgets'][key] = dict(metadata['widgets'][key]['default'])
   if 'widgetOrder' in value:
     order = value['widgetOrder']
     if type(order) is list:
-      if 'speed_limit' not in order and 'cruise_limits' in order:
-        order = [*order]
-        order.insert(order.index('cruise_limits') + 1, 'speed_limit')
       order = [*order, *(key for key in (CEM_GAUGE_WIDGET, MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET, *PROJECTION_WIDGETS) if key not in order)]
     order = validate_widget_order(order, metadata['widgets'])
     # Older or hand-edited documents may put the escape control underneath
@@ -412,10 +395,6 @@ def validate_layout_for_viewport(value, viewport, *, _legacy_geometry=False):
     if value['version'] < 5:
       migrate_large_sign_layout(result['widgets'], bounds, widgets=metadata['widgets'])
     result['version'] = 7
-  if derived_sign and not _legacy_geometry:
-    # Make room for the prompt as the one-card layout did, then put the sign where that card drew it.
-    migrate_confirmation_layout(result['widgets'], 'large', metadata['widgets'], bounds, extra_height=sources_extent(result), legacy=True)
-    result['widgets']['speed_limit'] = _sign_from_set(result['widgets']['cruise_limits'], metadata['widgets']['speed_limit'], bounds)
   migrate_confirmation_layout(result['widgets'], 'large', metadata['widgets'], bounds, extra_height=sources_extent(result))
   if len(json.dumps(result, separators=(',', ':'), allow_nan=False).encode()) > MAX_BYTES:
     raise ValueError('Projection layout too large')
@@ -522,11 +501,9 @@ def projection_customization(document, base_customization):
   # Card opacity is a color, not a placement: fold it into the fill and keep the native placement shape.
   opacity = result['layouts']['large'].get('cruise_limits', {}).pop('opacity', 100)
   if opacity != 100:
-    # The sign's source card shares SET's card opacity.
-    for key in ('cruise_limits', 'speed_limit'):
-      red, green, blue, alpha = rgba(result, 'cardFill', 'large', key)
-      fill = f'#{red:02X}{green:02X}{blue:02X}{round(alpha * opacity / 100):02X}'
-      result['widgetColors']['large'].setdefault(key, {})['cardFill'] = fill
+    red, green, blue, alpha = rgba(result, 'cardFill', 'large', 'cruise_limits')
+    fill = f'#{red:02X}{green:02X}{blue:02X}{round(alpha * opacity / 100):02X}'
+    result['widgetColors']['large'].setdefault('cruise_limits', {})['cardFill'] = fill
   for key in ('speedSources', 'speedSourcesCard', 'speedAlign'):
     if key in document:
       result[key] = document[key]

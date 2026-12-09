@@ -92,8 +92,6 @@ def test_live_compositor_keeps_widgets_below_the_shelf_and_alerts_above_it(monke
   for attr, widget in (('unified_speed', onroad.UnifiedSpeedWidget), ('current_speed', onroad.CurrentSpeedHud),
                        ('cem_gauge', AetherGauge), ('steering_wheel', onroad.SteeringWheelWidget), ('torque_bar', onroad.TorqueBarWidget)):
     setattr(view, attr, Mock(spec=widget, render=draw(attr)))
-  # Large SET and its sign draw separately from one renderer.
-  view.unified_speed.render_set_speed = view.unified_speed.render_limit = draw('unified_speed')
   for method in ('draw_rectangle_rec', 'draw_rectangle_gradient_v', 'draw_rectangle_lines_ex', 'draw_rectangle_rounded_lines_ex'):
     monkeypatch.setattr(onroad.rl, method, lambda *args: None)
   monkeypatch.setattr(onroad.clip, 'begin_scissor_mode', lambda *args: None)

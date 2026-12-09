@@ -45,15 +45,33 @@ class TestDeleter(UploaderTestCase):
       self.make_file_with_data(self.seg_format2.format(0), self.f_type),
     ])
 
+  def aged(self, paths):
+    for n, f in enumerate(paths):
+      os.utime(f, (1_700_000_000 + n, 1_700_000_000 + n))
+    return paths
+
   def test_delete_many_preserved(self):
-    self.assertDeleteOrder([
-      self.make_file_with_data(self.seg_format.format(0), self.f_type),
-      self.make_file_with_data(self.seg_format.format(1), self.f_type, preserve_xattr=deleter.PRESERVE_ATTR_VALUE),
-      self.make_file_with_data(self.seg_format.format(2), self.f_type),
-    ] + [
-      self.make_file_with_data(self.seg_format2.format(i), self.f_type, preserve_xattr=deleter.PRESERVE_ATTR_VALUE)
-      for i in range(5)
-    ])
+    # Only the five most recent preserved routes are protected; an older route's marks are ordinary.
+    routes = [f"0000001{n}--0ac3964c9{n}--{{}}" for n in range(6)]
+    marked = self.aged([self.make_file_with_data(route.format(0), self.f_type, preserve_xattr=deleter.PRESERVE_ATTR_VALUE)
+                        for route in routes])
+    plain = self.aged([self.make_file_with_data("00000020--4c4e99b08b--0", self.f_type)])[0]
+    os.utime(plain, (1_800_000_000, 1_800_000_000))
+    self.assertDeleteOrder([marked[0], plain, *marked[1:]])
+
+  def test_whole_preserved_route_outlasts_newer_drives(self):
+    # Galaxy preserves a drive by marking every segment; all of them are kept, not just the last few.
+    preserved = self.aged([self.make_file_with_data(self.seg_format.format(i), self.f_type, preserve_xattr=deleter.PRESERVE_ATTR_VALUE)
+                           for i in range(12)])
+    newer = [self.make_file_with_data(self.seg_format2.format(i), self.f_type) for i in range(2)]
+    for f in newer:
+      os.utime(f, (1_800_000_000, 1_800_000_000))
+    self.assertDeleteOrder(newer + preserved)
+
+  def test_bookmark_keeps_two_prior_segments(self):
+    route = self.aged([self.make_file_with_data(self.seg_format.format(i), self.f_type,
+                                                preserve_xattr=deleter.PRESERVE_ATTR_VALUE if i == 4 else None) for i in range(6)])
+    self.assertDeleteOrder([route[0], route[1], route[5], route[2], route[3], route[4]])
 
   def test_delete_last(self):
     preserved = self.make_file_with_data(self.seg_format.format(0), self.f_type, preserve_xattr=deleter.PRESERVE_ATTR_VALUE)

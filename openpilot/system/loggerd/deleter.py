@@ -138,8 +138,12 @@ def _predecessors(root, name):
 
 
 def _preserved_directories(candidates):
+  # Protect the PRESERVE_COUNT most recent routes that have marked segments: every marked segment in them and the
+  # two before each. Galaxy preserves a whole drive by marking all of its segments (up to five drives); counting
+  # marked segments instead kept only the last few minutes of a preserved drive. A single bookmark still counts
+  # as one route. Preserved segments are deleted last, so they never hold the disk full.
   preserved, unreadable = set(), set()
-  count = 0
+  routes: set[tuple[object, str]] = set()
   for candidate in reversed(candidates):
     root, name = candidate.root, candidate.name
     try:
@@ -149,9 +153,13 @@ def _preserved_directories(candidates):
       unreadable.add((root, name))
       unreadable.update(_predecessors(root, name))
       continue
-    if not marked or count >= PRESERVE_COUNT:
+    if not marked:
       continue
-    count += 1
+    route = (root, name.rpartition('--')[0] or name)
+    if route not in routes:
+      if len(routes) >= PRESERVE_COUNT:
+        continue
+      routes.add(route)
     preserved.update(_predecessors(root, name))
   return preserved, unreadable
 
@@ -191,16 +199,19 @@ def _delete_legacy(root, root_fd, name, fd):
 
 
 def get_preserved_segments(dirs_by_creation: list[str]) -> set[str]:
-  # skip deleting most recent N preserved segments (and their prior segment)
+  # skip deleting marked segments of the most recent N preserved routes (and the two segments before each)
   preserved = set()
-  for n, d in enumerate(filter(has_preserve_xattr, reversed(dirs_by_creation))):
-    if n == PRESERVE_COUNT:
-      break
+  routes: set[str] = set()
+  for d in filter(has_preserve_xattr, reversed(dirs_by_creation)):
     date_str, _, seg_str = d.rpartition("--")
 
     # ignore non-segment directories
     if not date_str:
       continue
+    if date_str not in routes:
+      if len(routes) >= PRESERVE_COUNT:
+        continue
+      routes.add(date_str)
     try:
       seg_num = int(seg_str)
     except ValueError:

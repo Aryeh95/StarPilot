@@ -49,6 +49,8 @@ export const ONROAD_LAYOUT_TEMPLATE = `
           <p v-if="!state.data.valid" class="gx-note" role="status">{{ projection ? 'Default StarPort positions are shown. Save to keep your separate layout.' : 'The saved customization is invalid. Default colors and positions are shown; save your edits to replace it.' }}</p>
           <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'large'" :row="switchRow('Reduce Quick Select motion', state.draft.reduceMotion === true)" :index="0"
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setBigDisplayPreference('reduceMotion', value === 'On')" />
+          <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'large'" :row="switchRow('Show Quick Select icon', state.draft.quickSelectIcon !== false, 'The arrow in the bottom-left corner. Quick Select still opens from that corner when the icon is hidden.')" :index="0"
+            :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setQuickSelectIcon(value === 'On')" />
           <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'large'" :row="switchRow('Center speed display', state.draft.centerSpeedDisplay === true)" :index="0"
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setBigDisplayPreference('centerSpeedDisplay', value === 'On')" />
           <p v-if="quickSelectBlocked" class="gx-note" role="status">Quick Select needs space. Move a speed widget clear of either shelf area. Show tap areas to see them.</p>
@@ -434,6 +436,8 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(_, value) => setBlindSpotLaneShading(value === 'On')" />
                 <GalaxySettingRow feedback="draft" :row="switchRow('Shade Camera Behind HUD', state.draft.cameraShade !== false, 'Darkens the top and bottom of the camera picture so the speed and other text stay readable over bright skies. Big layout only.')" :index="1"
                   :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(_, value) => setCameraShade(value === 'On')" />
+                <GalaxySettingRow feedback="draft" :row="switchRow('Full-Color Camera', state.draft.fullColorCamera === true, 'Keep the road camera in full color when openpilot is not engaged. Off mutes it to nearly gray until you engage. Applies to both comma layouts.')" :index="2"
+                  :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(_, value) => setFullColorCamera(value === 'On')" />
                 <label>Path style<GalaxySelect class="gx-field gx-field--full" :value="roadMode" :disabled="!editAvailable || !!state.drag" @change="setRoadMode($event.target.value)">
                   <option value="acceleration">Acceleration colors</option>
                   <option value="color">Custom color</option><option value="rainbow">Rainbow Road</option>

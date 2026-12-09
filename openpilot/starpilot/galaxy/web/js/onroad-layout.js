@@ -1305,6 +1305,24 @@ export const OnroadLayoutPage = {
       this.state.notice = ''
       showDraftChange()
     },
+    setQuickSelectIcon(enabled) {
+      if (this.state.profile !== 'large' || !this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) delete this.state.draft.quickSelectIcon
+      else this.state.draft.quickSelectIcon = false
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
+    setFullColorCamera(enabled) {
+      if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) this.state.draft.fullColorCamera = true
+      else delete this.state.draft.fullColorCamera
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
     setBigDisplayPreference(key, value) {
       if (!['reduceMotion', 'centerSpeedDisplay'].includes(key)) return
       if (this.state.profile !== 'large' || !this.editable || this.projection || this.state.drag || this.state.layerDrag || typeof value !== 'boolean') return

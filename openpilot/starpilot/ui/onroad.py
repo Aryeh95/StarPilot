@@ -510,7 +510,8 @@ class OnroadView:
       render_live_sidebar(self.fonts, rl.Rectangle(width, 0, SIDEBAR_WIDTH, height), state.developer_metrics)
     # Projection has its own permanent escape control in this corner; the native
     # favorite-menu hint would overlap it and does not control projected input.
-    if not self.projection_viewport and not state.quick_select_open and state.alert.size == AlertSize.NONE:
+    if (not self.projection_viewport and not state.quick_select_open and state.alert.size == AlertSize.NONE and
+        state.customization.get("quickSelectIcon", True)):
       render_corner_hint(content, cache=self._corner_cache, horizon_layout=state.horizon_layout)
     label = status_label(state)
     if label is not None:

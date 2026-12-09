@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from openpilot.starpilot.ui.camera_color import set_full_color
 from openpilot.starpilot.ui.feature_reset_question import feature_reset_question
 from openpilot.starpilot.ui.lane_change_feature import confirm_question as lane_change_question
 
@@ -181,6 +182,7 @@ class StarShellSession(TeslaSpeedActions):
       self.camera_owner = camera_owner
       self.camera_paint = True
       def camera_layer(rect, state):
+        set_full_color(state.customization.get("fullColorCamera") is True)
         road_style = state.customization["roadColors"][profile.value]
         signals = state.border_signals
         if state.customization.get("blindSpotLaneShading") and signals is not None and (signals.left_blindspot or signals.right_blindspot):

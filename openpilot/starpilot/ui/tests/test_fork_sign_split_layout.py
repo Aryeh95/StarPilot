@@ -30,7 +30,7 @@ def test_fork_split_layout_loads_as_the_one_card_layout_it_came_from():
   migrated = validate_document(old)
   assert old == before
   assert migrated == validate_document(as_v19)
-  assert 'speed_limit' not in migrated['layouts']['large'] and migrated['version'] == 20
+  assert 'speed_limit' not in migrated['layouts']['large'] and migrated['version'] == default_document()['version']
   assert validate_document(copy.deepcopy(migrated)) == migrated
   assert decode_document(json.dumps(old)) == migrated
 
@@ -45,4 +45,5 @@ def test_fork_switches_survive_the_conversion():
   old = fork_split()
   old.update(cameraShade=False, fullColorCamera=True, quickSelectIcon=False)
   migrated = validate_document(old)
-  assert (migrated['cameraShade'], migrated['fullColorCamera'], migrated['quickSelectIcon']) == (False, True, False)
+  assert (migrated['cameraShade'], migrated['quickSelectIcon']) == (False, False)
+  assert 'fullColorCamera' not in migrated

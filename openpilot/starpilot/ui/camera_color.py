@@ -52,20 +52,11 @@ def camera_color_curve(strength: float | None, *, cabin_engaged: bool | None = N
   return np.rint(rgb * 255).astype(np.uint8), saturation
 
 
-_full_color = False
-
-
-def set_full_color(enabled: bool) -> None:
-  """The driver's layout choice to keep the road camera in full color whether or not openpilot is engaged."""
-  global _full_color
-  _full_color = enabled is True
-
-
-def road_color_strength(ui) -> float:
-  if _full_color:
-    return 1.0
+def road_color_strength(ui, *, retain_saturation: bool = False) -> float:
   if not ui.started:
     return 0.2
+  if retain_saturation:
+    return 1.0
   now = ui.display_time_ns()
   control = display_message(ui.sm, 'carControl', now, after_frame=ui.started_frame)
   if control is None:

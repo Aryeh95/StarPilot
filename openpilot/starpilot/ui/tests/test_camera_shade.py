@@ -21,29 +21,14 @@ def test_shade_preference_must_be_a_boolean(value):
     validate_document({**default_document(), 'cameraShade': value})
 
 
-def test_full_color_camera_is_off_by_default_and_only_stored_when_on():
+def test_old_full_color_camera_field_still_loads_and_is_dropped():
+  # Display settings' Retain Color Saturation replaced the fork's layout switch; saved layouts that carry it still load.
   document = default_document()
-  assert 'fullColorCamera' not in document
-  on = {**copy.deepcopy(document), 'fullColorCamera': True}
-  assert validate_document(copy.deepcopy(on)) == on
-  assert 'fullColorCamera' not in validate_document({**copy.deepcopy(document), 'fullColorCamera': False})
+  for flag in (True, False):
+    assert 'fullColorCamera' not in validate_document({**copy.deepcopy(document), 'fullColorCamera': flag})
   for value in (0, 1, None, 'on'):
     with pytest.raises(ValueError, match='full color'):
       validate_document({**copy.deepcopy(document), 'fullColorCamera': value})
-
-
-def test_full_color_camera_keeps_disengaged_video_at_full_strength():
-  from types import SimpleNamespace
-  from openpilot.starpilot.ui.camera_color import road_color_strength, set_full_color
-  parked = SimpleNamespace(started=False)
-  try:
-    assert road_color_strength(parked) == 0.2  # muted until engaged
-    set_full_color(True)
-    assert road_color_strength(parked) == 1.0
-    set_full_color(False)
-    assert road_color_strength(parked) == 0.2
-  finally:
-    set_full_color(False)
 
 
 def test_quick_select_icon_is_shown_by_default_and_only_stored_when_hidden():

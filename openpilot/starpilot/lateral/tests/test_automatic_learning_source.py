@@ -286,11 +286,11 @@ class TestDisabledLearnerProcess(unittest.TestCase):
     other = car.CarParams.new_message(brand='ford', carFingerprint='FORD_MUSTANG_MACH_E_MK1')
     assert self.process.should_run(True, self.params, other)
 
-  def test_offroad_does_not_read_preferences(self):
-    from unittest.mock import patch
-    with patch('openpilot.starpilot.lateral.learning_preferences.read_preference',
-               side_effect=AssertionError('Offroad learner should not read settings')):
-      assert self.process.should_run(False, self.params, self.cp)
+  def test_offroad_follows_the_preference(self):
+    # Auto Learn Off stops parked route analysis too, not only tune writes.
+    assert self.process.should_run(False, self.params, self.cp)
+    self.params.put(LEARNING_KEY, replace_preference(None, self.cp, False), block=True)
+    assert not self.process.should_run(False, self.params, self.cp)
 
 
 class TestLearningProjectionPreference(unittest.TestCase):

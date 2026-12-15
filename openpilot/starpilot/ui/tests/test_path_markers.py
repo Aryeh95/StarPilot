@@ -85,9 +85,9 @@ def test_screen_choices_come_from_one_place():
   state = OnroadState(True, True, 20, 80, SpeedLimitObservation(), lateral_active=True)
   on = replace(state, appearance=replace(state.appearance, show_lead_indicator=True, lead_info_mode=LeadInfoMode.SPEED,
                                          lead_info_metric=True))
-  assert pm.path_markers(on) == pm.PathMarkerInput(False, 2, True, True, False), 'stale lead data keeps the lines off'
+  assert pm.path_markers(on) == pm.PathMarkerInput(False, 2, True, True, False, 1), 'stale lead data keeps the lines off'
   fresh = replace(on, lead_indicator_source_fresh=True)
-  assert pm.path_markers(fresh) == pm.PathMarkerInput(True, 2, True, True, False, True)
+  assert pm.path_markers(fresh) == pm.PathMarkerInput(True, 2, True, True, False, 1, True)  # Compact is the default size
   assert pm.path_markers(replace(fresh, appearance=replace(fresh.appearance, show_adjacent_leads=False))).adjacent is False
   assert pm.path_markers(replace(fresh, force_stop=True)).stop_committed is True
   assert pm.path_markers(replace(state, force_stop=True, lead_indicator_source_fresh=True)).stop_committed is False

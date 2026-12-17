@@ -110,3 +110,48 @@ def test_hda1_long_never_borrows_other_native_profiles(mutation):
     cp.safetyConfigs[0].safetyParam = 1
   assert not qualified_long(cp)
   assert not policy_for(cp).runtime_supported
+
+
+@pytest.mark.parametrize('offset', (0, 4))
+@pytest.mark.parametrize('word', (0x0D, 0x80D))
+def test_long_keeps_the_camera_fca_frame(offset, word):
+  # The camera's ADRV_0x160 carries factory FCA/AEB. Under openpilot longitudinal the controller no longer sends the
+  # fixed "AEB off" frame, and the safety mode forwards the camera's own frame to the car and refuses a replacement.
+  from opendbc.can import CANPacker
+  from opendbc.can.parser import CANParser
+  from opendbc.car import Bus
+  from opendbc.car.hyundai.carcontroller import CarController
+  from opendbc.car.hyundai.hyundaicanfd import CanBus
+  from opendbc.car.hyundai.values import DBC
+  from opendbc.safety.tests.libsafety import libsafety_py
+  cp = camera_params(offset, True)
+  ci = CarInterface(cp)
+  dbc = DBC[cp.carFingerprint][Bus.pt]
+  packer, bus = CANPacker(dbc), CanBus(cp)
+  ci.update([(1_000_000_000, [packer.make_can_msg(name, bus.ECAN, values) for name, values in (
+    ('ACCELERATOR', {'GEAR': 5}), ('TCS', {'ACCEnable': 0}), ('WHEEL_SPEEDS', {}), ('MDPS', {}),
+    ('CRUISE_BUTTONS', {'COUNTER': 1}), ('DOORS_SEATBELTS', {'DRIVER_SEATBELT': 1}), ('STEERING_SENSORS', {}))])])
+  cc = structs.CarControl(enabled=True, latActive=True, longActive=True)
+  cc.actuators.accel = .1
+  cc.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
+  controller = CarController(DBC[cp.carFingerprint], cp)
+  sent = []
+  for frame in range(4):
+    _, out = controller.update(cc.as_reader(), ci.CS, 1_000_000_000 + frame * 10_000_000)
+    sent += out
+  assert not any(addr == 0x160 for addr, _, _ in sent)
+  scc = [(addr, dat, b) for addr, dat, b in sent if addr == 0x1A0]
+  assert scc
+  parser = CANParser(dbc, [('SCC_CONTROL', 0)], bus.ECAN)
+  parser.update([(2_000_000_000, scc[-1:])])
+  assert parser.vl['SCC_CONTROL']['NEW_SIGNAL_15'] == pytest.approx(204.6)
+  assert parser.vl['SCC_CONTROL']['ZEROS_6'] == 0
+
+  safety = libsafety_py.libsafety
+  if safety.set_safety_hooks(structs.CarParams.SafetyModel.allOutput, 0) != 0:
+    return  # release safety has no openpilot longitudinal
+  safety.set_alternative_experience(32 if word & 0x800 else 0)
+  assert safety.set_safety_hooks(structs.CarParams.SafetyModel.hyundaiCanfd, word) == 0
+  safety.init_tests()
+  assert safety.safety_fwd_hook(2, 0x160) == 0
+  assert not safety.safety_tx_hook(libsafety_py.make_CANPacket(0x160, 0, b'\x00' * 16))

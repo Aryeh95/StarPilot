@@ -2151,12 +2151,12 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
     {0x7D0, 0, 8, .check_relay = false},  // tester present for radar ECU disable
   };
 
-  // ADRV_0x160 is checked for relay malfunction
+  // ADRV_0x160 is not sent: the camera's own frame is forwarded to the car in both modes. It carries the
+  // factory FCA/AEB state and commands, so openpilot longitudinal keeps the car's forward collision assist.
 #define HYUNDAI_CANFD_LFA_STEERING_CAMERA_SCC_TX_MSGS(longitudinal) \
     HYUNDAI_CANFD_CRUISE_BUTTON_TX_MSGS(2) \
     HYUNDAI_CANFD_LFA_STEERING_COMMON_TX_MSGS(0) \
     HYUNDAI_CANFD_SCC_CONTROL_COMMON_TX_MSGS(0, (longitudinal)) \
-    {0x160, 0, 16, .check_relay = (longitudinal)}, /* ADRV_0x160 */ \
 
 // Ordinary CCNC without an ADAS steering ECU substitutes its two stock camera
 // display frames for the older 0x160 warning frame. No camera/MDPS support

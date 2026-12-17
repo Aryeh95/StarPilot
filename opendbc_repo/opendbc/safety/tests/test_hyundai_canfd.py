@@ -204,8 +204,6 @@ class HyundaiCanfdLongitudinalMixin:
           if self.SAFETY_PARAM & HyundaiSafetyFlags.CCNC:
             self.TX_MSGS += [[0x161, 0], [0x162, 0]]
             relay += [0x161, 0x162]
-          else:
-            self.TX_MSGS += [[0x160, 0]]
         self.RELAY_MALFUNCTION_ADDRS = {0: tuple(relay)}
         self.FWD_BLACKLISTED_ADDRS = {2: relay}
 
@@ -330,9 +328,16 @@ class TestHyundaiCanfdLKASteeringAltLongEV(TestHyundaiCanfdLKASteeringLongEV):
 # Tests longitudinal for ICE, hybrid, EV cars with LFA steering
 class TestHyundaiCanfdLFASteeringLongBase(HyundaiCanfdLongitudinalMixin, HyundaiLongitudinalBase, TestHyundaiCanfdLFASteeringBase):
 
-  FWD_BLACKLISTED_ADDRS = {2: [0x12a, 0x1e0, 0x1a0, 0x160]}
+  # Camera SCC forwards the camera's own ADRV_0x160 (factory FCA/AEB); radar SCC replaces it.
+  @property
+  def FWD_BLACKLISTED_ADDRS(self):
+    adrv = [] if self.EXTRA_SAFETY_PARAM & HyundaiSafetyFlags.CAMERA_SCC else [0x160]
+    return {2: [0x12a, 0x1e0, 0x1a0, *adrv]}
 
-  RELAY_MALFUNCTION_ADDRS = {0: (0x12A, 0x1E0, 0x1a0, 0x160)}  # LFA, LFAHDA_CLUSTER, SCC_CONTROL, ADRV_0x160
+  @property
+  def RELAY_MALFUNCTION_ADDRS(self):
+    adrv = () if self.EXTRA_SAFETY_PARAM & HyundaiSafetyFlags.CAMERA_SCC else (0x160,)
+    return {0: (0x12A, 0x1E0, 0x1a0, *adrv)}  # LFA, LFAHDA_CLUSTER, SCC_CONTROL, ADRV_0x160
 
   DISABLED_ECU_UDS_MSG = (0x7D0, 0)
   DISABLED_ECU_ACTUATION_MSG = (0x1a0, 0)
@@ -350,6 +355,13 @@ class TestHyundaiCanfdLFASteeringLongBase(HyundaiCanfdLongitudinalMixin, Hyundai
 
   def test_tester_present_allowed(self, ecu_disable: bool = True):
     super().test_tester_present_allowed(ecu_disable=not self.EXTRA_SAFETY_PARAM & HyundaiSafetyFlags.CAMERA_SCC)
+
+  def test_camera_fca_frame_reaches_the_car(self):
+    # Camera SCC: the camera's ADRV_0x160 carries factory FCA/AEB, so openpilot may not send its own and the camera's
+    # frame is forwarded to the car. Radar SCC disables the radar and sends the fixed frame instead.
+    camera_scc = bool(self.EXTRA_SAFETY_PARAM & HyundaiSafetyFlags.CAMERA_SCC)
+    self.assertEqual(not camera_scc, self._tx(common.make_msg(0, 0x160, 16)))
+    self.assertEqual(0 if camera_scc else -1, self.safety.safety_fwd_hook(2, 0x160))
 
 
 @parameterized_class(ALL_GAS_EV_HYBRID_COMBOS)

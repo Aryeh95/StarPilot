@@ -253,7 +253,7 @@ def create_lfahda_cluster(packer, CAN, enabled, *, lfa_icon=None, stock_cluster=
 
 def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_override, set_speed, hud_control,
                        *, direct_accel=False, main_mode_acc=1, jerk_upper=3.0, jerk_lower=None, raw_accel=None,
-                       lead_distance=None, lead_rel_speed=None, lead_visible=None):
+                       lead_distance=None, lead_rel_speed=None, lead_visible=None, camera_scc=False):
   jerk = 5
   jn = jerk / 50
   if not enabled or gas_override:
@@ -292,6 +292,10 @@ def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_ov
 
   if lead_distance is not None or lead_rel_speed is not None or lead_visible is not None:
     values["ACC_ObjRelSpd"] = object_relative
+  if camera_scc:
+    # With the camera's FCA frame forwarded, match the camera's SCC_CONTROL here: it sends 204.6 while its own
+    # cruise is not engaged (a 2022-23 EV6 camera; ZEROS_6 stays 0 there). Left at 0 it reads as a 0 m distance.
+    values["NEW_SIGNAL_15"] = 204.6
   return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values)
 
 

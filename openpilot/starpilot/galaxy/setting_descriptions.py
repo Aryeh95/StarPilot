@@ -50,7 +50,6 @@ DESCRIPTIONS = {
   'LaneCenteringStrength': 'Sets the strength of lane-centering correction. 100% is normal; higher values strengthen it.',
   'PauseLateralSpeed': 'Pauses steering assistance below this speed. Zero disables the speed-based pause.',
   'PauseLateralOnSignal': 'Limits the low-speed steering pause to times when a turn signal is on.',
-  'PauseLateralOnOverride': 'Pauses steering assistance while you are actively turning the steering wheel.',
   'LateralResumeDelay': 'Waits before resuming steering after signaling ends, if speed fell below half the steering-pause threshold.',
   'AlwaysOnLateral': 'Keeps steering assistance available independently of cruise control on supported vehicles.',
   'AolBrakePauseSpeedMps': 'Pauses Always On Lateral during braking below this speed. Zero disables this brake-speed pause.',

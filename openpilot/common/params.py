@@ -121,7 +121,6 @@ class UnknownKeyName(Exception):
 # deletes every file in the params folder that isn't a compiled key.
 EXTRA_DIRECTORY = "starpilot_extra"
 _EXTRA_PERSISTENT_KEY_SPECS: dict[str, tuple[ParamKeyType, bytes]] = {
-  "PauseLateralOnOverride": (ParamKeyType.BOOL, b"0"),
   "AdjacentLeadsUI": (ParamKeyType.BOOL, b"1"),
   "LeadMarkerSize": (ParamKeyType.INT, b"1"),
 }

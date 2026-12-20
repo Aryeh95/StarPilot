@@ -1,11 +1,14 @@
 """Radar-tracked cars in the next lanes, drawn on the large layout like StarPilot's lead line (path_markers).
 
-Each is a narrower, dimmer strip on the road at the car, with the lead readout in smaller text; all of it follows the
-Lead Size. A strip that would touch the lead line is left out, and a label goes below its strip, else above it, else
-not at all, so nothing drawn here overlaps the lead line, its readout, the stop line or the other side's car.
+Each is a narrower strip on the road at the car, with a dark edge so it reads against gray asphalt and light concrete
+alike, and the lead readout in smaller text; all of it follows the Lead Size. A strip that would touch the lead line is
+left out, and a label goes below its strip, else above it, else not at all, so nothing drawn here overlaps the lead
+line, its readout, the stop line or the other side's car.
 """
 import math
 from types import SimpleNamespace
+
+import numpy as np
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
@@ -23,9 +26,48 @@ SERVICE = 'starpilotRadarState'
 WIDTH_SHARE = 0.78
 CAP_SHARE = 0.6
 TEXT_SHARE = 0.75
-OPACITY = 0.6  # of the lead line's calm opacity
+OPACITY = 0.85  # of the lead line's calm opacity
+# A translucent white strip alone all but vanishes on gray asphalt, so each side line gets a dark edge just outside it.
+EDGE_PX = 3.0
+EDGE_SHARE = 1.2  # the edge's opacity as a share of the strip's own
 MAX_AGE_S = 0.5  # older adjacent data is not drawn (radard stops sending it when the feature is off)
 CLEAR = 4  # px kept between a side line or label and anything else drawn
+
+
+def grown(strip, px: float) -> np.ndarray:
+  """The strip's outline moved px outward on every side (a mitred offset), keeping its point order."""
+  pts = np.asarray(strip, dtype=float)
+  n = len(pts)
+  area = 0.5 * float(np.sum(pts[:, 0] * np.roll(pts[:, 1], -1) - np.roll(pts[:, 0], -1) * pts[:, 1]))
+  if n < 3 or abs(area) < 1e-9:
+    return pts.copy()
+  sign = 1.0 if area > 0 else -1.0
+  out = pts.copy()
+  for i in range(n):
+    normals = []
+    for a, b in ((pts[i - 1], pts[i]), (pts[i], pts[(i + 1) % n])):
+      d = b - a
+      length = math.hypot(d[0], d[1])
+      if length > 1e-6:
+        normals.append(sign * np.array([d[1], -d[0]]) / length)
+    if not normals:
+      continue
+    miter = sum(normals)
+    size = math.hypot(miter[0], miter[1])
+    if size < 1e-6:
+      continue
+    miter /= size
+    out[i] = pts[i] + miter * px / max(float(np.dot(miter, normals[0])), 0.5)
+  return out
+
+
+def draw_edge(strip, alpha: float) -> None:
+  """A dark line just outside the strip, so its fill keeps its own color."""
+  loop = [rl.Vector2(float(x), float(y)) for x, y in grown(strip, EDGE_PX / 2)]
+  if len(loop) < 3:
+    return
+  loop.append(loop[0])
+  rl.draw_spline_linear(loop, len(loop), EDGE_PX, rl.Color(0, 0, 0, int(255 * min(1.0, alpha * EDGE_SHARE))))
 
 
 def _grow(r: rl.Rectangle, px: float) -> rl.Rectangle:
@@ -126,6 +168,7 @@ class AdjacentMarkers:
       alpha = side.lead.fade_filter.x
       color = lead_marker_color(self.road_style, alpha)
       draw_polygon(self._rect, side.strip, color if color is not None else rl.Color(255, 255, 255, int(255 * alpha)))
+      draw_edge(side.strip, alpha)
       text = format_lead_info(side.lead.info, markers.info_mode, markers.metric) if side.lead.info is not None else ""
       if not text:
         continue

@@ -110,7 +110,7 @@ export function routeStatsLabel(stats, metric) {
   const finite = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0
   if (!stats || !finite(stats.distanceMeters)) return ""
   const distance = metric ? `${(stats.distanceMeters / 1000).toFixed(1)} km` : `${(stats.distanceMeters / 1609.344).toFixed(1)} mi`
-  const speed = (metresPerSecond) => metric ? `${Math.round(metresPerSecond * 3.6)} km/h` : `${Math.round(metresPerSecond * 2.23694)} mph`
+  const speed = (metersPerSecond) => metric ? `${Math.round(metersPerSecond * 3.6)} km/h` : `${Math.round(metersPerSecond * 2.23694)} mph`
   const moving = finite(stats.movingSeconds) && stats.movingSeconds >= 30 ? stats.movingSeconds : null
   const parts = [moving === null ? distance : `${distance} in ${formatMoving(moving)} moving`]
   if (finite(stats.engagedPercent) && stats.engagedPercent <= 100) parts.push(`${Math.round(stats.engagedPercent)}% openpilot`)

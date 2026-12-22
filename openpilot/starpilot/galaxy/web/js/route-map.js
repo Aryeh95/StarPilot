@@ -35,8 +35,8 @@ export const RouteMap = {
     googleMap() { return this.provider?.mapProvider === "google" && !!this.provider?.hasGoogleKey && !this.provider?.googleMap?.failure },
     distance() {
       if (!this.trace) return ""
-      const metres = traceDistance(this.trace.points, this.trace.breaks)
-      return this.trace.isMetric ? `${(metres / 1000).toFixed(1)} km` : `${(metres / 1609.344).toFixed(1)} mi`
+      const meters = traceDistance(this.trace.points, this.trace.breaks)
+      return this.trace.isMetric ? `${(meters / 1000).toFixed(1)} km` : `${(meters / 1609.344).toFixed(1)} mi`
     },
     progress() {
       if (!this.trace || this.trace.complete) return ""

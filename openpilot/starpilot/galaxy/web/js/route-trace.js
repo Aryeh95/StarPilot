@@ -136,13 +136,13 @@ export function segmentOffsetSeconds(points, segmentNumber, elapsedSeconds) {
   return Number.isFinite(first) ? Math.max(0, Math.round((elapsedSeconds - first) * 10) / 10) : null
 }
 
-function metres(a, b) {
+function meters(a, b) {
   const north = (b.latitude - a.latitude) * 111320
   const east = (b.longitude - a.longitude) * 111320 * Math.cos((a.latitude + b.latitude) / 2 * Math.PI / 180)
   return Math.hypot(north, east)
 }
 
-// The index of the point nearest `place`, projecting onto drawn polyline segments and skipping gaps, if within `limit` metres.
+// The index of the point nearest `place`, projecting onto drawn polyline segments and skipping gaps, if within `limit` meters.
 export function nearestPoint(points, place, limit, breaks = undefined) {
   if (!points?.length) return -1
   const explicitBreaks = Array.isArray(breaks) ? new Set(breaks) : null
@@ -176,17 +176,17 @@ export function formatElapsed(seconds) {
   return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`
 }
 
-export function formatSpeed(metresPerSecond, metric) {
-  if (!finite(metresPerSecond)) return "Speed unknown"
-  return metric ? `${Math.round(metresPerSecond * 3.6)} km/h` : `${Math.round(metresPerSecond * 2.23694)} mph`
+export function formatSpeed(metersPerSecond, metric) {
+  if (!finite(metersPerSecond)) return "Speed unknown"
+  return metric ? `${Math.round(metersPerSecond * 3.6)} km/h` : `${Math.round(metersPerSecond * 2.23694)} mph`
 }
 
-// Distance along the drawn trace, skipping gaps, in metres.
+// Distance along the drawn trace, skipping gaps, in meters.
 export function traceDistance(points, breaks) {
   const gaps = new Set(breaks)
   let total = 0
   for (let index = 1; index < points.length; index++) {
-    if (!gaps.has(index)) total += metres(toLocation(points[index - 1]), toLocation(points[index]))
+    if (!gaps.has(index)) total += meters(toLocation(points[index - 1]), toLocation(points[index]))
   }
   return total
 }

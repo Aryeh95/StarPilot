@@ -11,7 +11,7 @@ export const CameraViewer = {
     unauthorized: { type: Function, required: true }, remote: { type: Boolean, default: false }, lan: Boolean },
   emits: ["ended"],
   data: () => ({ generation: 0, error: "", hidden: globalThis.document?.hidden === true,
-    started: false, blobUrl: null, loading: null, videoPath: "", relayError: "" }),
+    started: false, blobUrl: null, loading: null, videoPath: "", relayError: "", pendingSeek: null }),
   computed: {
     source() { return (this.remote || !this.hidden) && this.segment.files[this.camera] ? this.segment.segmentName + "/" + this.camera : null },
     url() { return !this.source ? null : this.remote ? this.blobUrl : recordingUrl(this.segment.segmentName, this.camera) },
@@ -29,8 +29,26 @@ export const CameraViewer = {
   beforeUnmount() { document.removeEventListener("visibilitychange", this.visibility); this.retire(); this.channel?.close() },
   methods: {
     pause() { this.$refs.video?.pause() },
+    seekTo(seconds) {
+      if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return
+      const video = this.$refs.video
+      if (video && video.readyState >= 1) {
+        const cap = Number.isFinite(video.duration) && video.duration > 0 ? Math.max(0, video.duration - 0.25) : seconds
+        video.currentTime = Math.min(seconds, cap)
+        this.pendingSeek = null
+      } else {
+        this.pendingSeek = seconds
+      }
+    },
+    applyPendingSeek(event) {
+      if (this.pendingSeek === null || event?.currentTarget !== this.$refs.video) return
+      const target = this.pendingSeek
+      this.pendingSeek = null
+      this.seekTo(target)
+    },
     retire() {
       this.generation++
+      this.pendingSeek = null
       this.sessionProbe?.abort(); this.sessionProbe = null
       this.remoteLoad?.abort(); this.remoteLoad = null
       this.pause(); this.$refs.video?.removeAttribute("src"); this.$refs.video?.load()
@@ -78,7 +96,7 @@ export const CameraViewer = {
     },
   },
   template: `<div class="gx-route-workspace__camera">
-    <video v-if="url" :key="generation" ref="video" :data-player-generation="generation" controls playsinline autoplay preload="metadata" :src="url" aria-label="Recorded camera footage" @error="videoError($event)" @ended="$emit('ended')"></video>
+    <video v-if="url" :key="generation" ref="video" :data-player-generation="generation" controls playsinline autoplay preload="metadata" :src="url" aria-label="Recorded camera footage" @loadedmetadata="applyPendingSeek($event)" @error="videoError($event)" @ended="$emit('ended')"></video>
     <GxState v-else-if="remote && source && loading" class="gx-route-workspace__empty" loading>{{ loadingLabel }}</GxState>
     <GxState v-else-if="remote && source" class="gx-route-workspace__empty" :tone="error && !relayError ? 'danger' : 'info'">
       {{ relayError || error || "Footage loads from the comma, directly or through your Cloudflare relay." }}

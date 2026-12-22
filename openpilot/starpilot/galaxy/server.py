@@ -100,7 +100,7 @@ LOCAL_ONLY_ROUTES = ('/api/replay/media', '/api/replay/export-', '/api/recording
 
 
 def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashes=None, software=None, maps=None, models=None, settings=None,
-                plots=None, map_operations=None, recordings=None, recording_media=None, segment_summary=None,
+                plots=None, map_operations=None, recordings=None, recording_media=None, segment_summary=None, route_trace=None,
                 sentry_events=None, notifications=None, training_results=None, bluetooth=None, vehicle_selection=None,
                 model_manager=None, layouts=None, favorites=None,
                 sounds=None, software_operations=None, drive_stats=None, layout_preview_socket=None, controllers_socket=None,
@@ -210,6 +210,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   recording_media_lock = threading.Lock()
   summary_source = segment_summary
   summary_lock = threading.Lock()
+  trace_source = route_trace
+  trace_lock = threading.Lock()
   motion_events = sentry_events if sentry_events is not None else SentryEvents()
   sentry_events_lock = threading.Lock()
   simulation_busy = threading.Event()
@@ -537,6 +539,15 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         recording_media_source = RecordingMedia(getattr(history, 'root', None))
         server.recording_media_source = recording_media_source
     return recording_media_source
+
+  def local_trace():
+    nonlocal trace_source
+    with trace_lock:
+      if trace_source is None:
+        from openpilot.starpilot.galaxy.route_trace import RouteTrace
+        # Decode only parked offroad, like the other log readers; segments already read are served any time.
+        trace_source = RouteTrace(history.root, decode_allowed=cloud_allowed)
+    return trace_source
 
   def local_summary():
     nonlocal summary_source
@@ -1459,22 +1470,58 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         try:
           with recordings_lock:
             result = recording_library.describe(history.snapshot())
-            dongle, dates, device_ids = None, {}, {}
+            dongle, dates, device_ids, metrics, is_metric = None, {}, {}, {}, False
             try:
               from openpilot.common.params import Params
               from openpilot.starpilot.saved_source import read_saved
               from openpilot.starpilot.connect.provider import PROVIDERS, recording_device_id
               params = Params()
+              is_metric = params.get_bool('IsMetric')
               device_ids = {name: recording_device_id(name, params) for name in PROVIDERS}
               raw, readable = read_saved(params, 'DongleId', 32)
               dongle = raw.decode('ascii', errors='replace') if readable and raw is not None else None
-              dates = statistics_owner().recording_dates(route['routeId'] for route in result['routes'])
+              route_ids = [route['routeId'] for route in result['routes']]
+              dates = statistics_owner().recording_dates(route_ids)
+              metrics = statistics_owner().recording_metrics(route_ids)
             except (OSError, RuntimeError, AttributeError, ValueError):
               pass  # Optional metadata must not hide usable local recordings.
-            result = recording_details(result, dates, dongle, device_ids=device_ids)
+            result = recording_details(result, dates, dongle, device_ids=device_ids, metrics=metrics)
+            result['isMetric'] = is_metric
         except DriveHistoryUnavailable:
           if self.require_session():
             self.json(503, {'error': 'Local recordings are unavailable'})
+        else:
+          if self.require_session():
+            self.json(200, result)
+      elif path == '/api/recordings/route-trace':
+        if not self.require_session():
+          return
+        from openpilot.starpilot.galaxy.gps_trace import TRACE_VERSION
+        from openpilot.starpilot.galaxy.route_trace import RouteTraceUnavailable
+        try:
+          query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=1)
+          if set(query) != {'routeId'} or len(query['routeId']) != 1:
+            raise ValueError('Choose one route')
+          detail = history.detail(query['routeId'][0])
+          try:
+            # A trace the background drive analysis saved opens at once; otherwise the logs are read now.
+            saved = statistics_owner().stored_trace(detail)
+          except (OSError, RuntimeError, AttributeError, ValueError):
+            saved = None
+          if saved is not None:
+            result = {'schemaVersion': TRACE_VERSION, 'routeId': detail['routeId'], **saved, 'source': 'saved',
+                      'segments': len(detail['segments']), 'pending': 0, 'unavailable': 0, 'complete': True,
+                      'waitingForParked': False}
+          else:
+            result = local_trace().trace(detail)
+          from openpilot.common.params import Params
+          result['isMetric'] = Params().get_bool('IsMetric')
+        except ValueError:
+          if self.require_session():
+            self.json(400, {'error': 'Invalid route selection'})
+        except (CatalogError, DriveHistoryUnavailable, RouteTraceUnavailable) as error:
+          if self.require_session():
+            self.json(409, {'error': str(error) or 'Route GPS is unavailable'})
         else:
           if self.require_session():
             self.json(200, result)

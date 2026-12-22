@@ -103,3 +103,27 @@ export function validRouteDetail(value, routeId) {
     typeof value.route.inventoryComplete === "boolean" && validLocalHistory({ schemaVersion: 1, source: "local",
       scanIncomplete: !value.route.inventoryComplete, routes: [value.route] }, true)
 }
+
+// "12.1 mi in 22 min moving · 87% openpilot · avg 33 mph · top 74 mph" from the drive statistics already analyzed
+// for a route; "" before analysis. Speeds are over moving time only: a drive can include a long time sitting still.
+export function routeStatsLabel(stats, metric) {
+  const finite = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0
+  if (!stats || !finite(stats.distanceMeters)) return ""
+  const distance = metric ? `${(stats.distanceMeters / 1000).toFixed(1)} km` : `${(stats.distanceMeters / 1609.344).toFixed(1)} mi`
+  const speed = (metresPerSecond) => metric ? `${Math.round(metresPerSecond * 3.6)} km/h` : `${Math.round(metresPerSecond * 2.23694)} mph`
+  const moving = finite(stats.movingSeconds) && stats.movingSeconds >= 30 ? stats.movingSeconds : null
+  const parts = [moving === null ? distance : `${distance} in ${formatMoving(moving)} moving`]
+  if (finite(stats.engagedPercent) && stats.engagedPercent <= 100) parts.push(`${Math.round(stats.engagedPercent)}% openpilot`)
+  if (finite(stats.aolPercent) && stats.aolPercent >= 0.5 && stats.aolPercent <= 100) parts.push(`${Math.round(stats.aolPercent)}% steering only`)
+  const avgMps = moving !== null ? stats.distanceMeters / moving : 0
+  if (moving !== null) parts.push(`avg ${speed(avgMps)}`)
+  // top is the highest speed held for a full second; on a short drive whose speed swings within each second that can
+  // sit just under the average, though the instantaneous peak never does, so it is shown as at least the average
+  if (finite(stats.maxSpeedMps) && stats.maxSpeedMps <= 100) parts.push(`top ${speed(Math.max(stats.maxSpeedMps, avgMps))}`)
+  return parts.join(" · ")
+}
+
+export function formatMoving(seconds) {
+  const minutes = Math.round(seconds / 60)
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`
+}

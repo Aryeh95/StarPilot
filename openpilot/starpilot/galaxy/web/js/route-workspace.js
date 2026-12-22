@@ -8,29 +8,33 @@ import { RecordingActions } from "./recording-actions.js"
 import { CameraViewer } from "./camera-viewer.js"
 import { ReplayChannel } from "./replay-channel.js"
 import { ReplayViewer, replayableSegment } from "./replay.js"
+import { RouteMap } from "./route-map.js"
 import { PollTimer } from "./polling.js"
 import { recommendationText, learningReason } from "./flm-training-results.js"
 import { requestJson } from "./startup.js"
 import { LOCAL, VIDEOS, hasVideo, availableFiles, validRouteDetail, routeDate, cameraLabel, recordingUrl, driveVideoUrl,
-  logUrl, logArchiveUrl, connectRouteUrl, formatBytes, detailMetric, segmentSummaryUrl, validSegmentSummary } from "./recording-data.js"
+  logUrl, logArchiveUrl, connectRouteUrl, formatBytes, detailMetric, segmentSummaryUrl, validSegmentSummary,
+  routeStatsLabel } from "./recording-data.js"
 
 export const RouteWorkspace = {
-  components: { GxState, GxNotice, GxIconButton, GxDialog, GalaxySelect, RecordingActions, CameraViewer, ReplayViewer, DrivingHelp },
+  components: { GxState, GxNotice, GxIconButton, GxDialog, GalaxySelect, RecordingActions, CameraViewer, ReplayViewer, DrivingHelp, RouteMap },
   props: { routeId: { type: String, required: true }, summary: { type: Object, default: null },
     initialMode: { type: String, default: "footage" }, exports: { type: Object, required: true }, unauthorized: { type: Function, required: true },
-    remote: { type: Boolean, default: false } },
+    remote: { type: Boolean, default: false }, metric: { type: Boolean, default: false } },
   emits: ["back", "changed"],
   // Away from the comma, footage and replay video come over their own WebRTC channel; files would need the Galaxy tunnel.
   data() { return { route: null, status: "loading", error: "", viewMode: this.initialMode, segmentNumber: null, camera: this.remote ? "qcamera" : "fcamera",
     videoLan: false, videoAccess: this.remote ? "checking" : "ready", replayMounted: false, replayBusy: false, changingMode: false, infoMode: "files", generation: 0,
     details: null, detailsName: null, detailsStatus: "idle", detailsError: "", detailsGeneration: 0,
-    deleting: null, deleteSelection: null, deleteError: "", flmReview: null, flmError: "", flmBusy: false } },
+    deleting: null, deleteSelection: null, deleteError: "", flmReview: null, flmError: "", flmBusy: false, mapOpen: false } },
   computed: {
     segment() { return this.route?.segments.find(segment => segment.number === this.segmentNumber) || this.route?.segments[0] || null },
     segmentIndex() { return this.route?.segments.indexOf(this.segment) ?? -1 },
+    segmentNumbers() { return this.route?.segments.map(item => item.number) || [] },
     cameras() { return VIDEOS.filter(camera => this.route?.segments.some(segment => segment.files[camera])) },
     date() { return routeDate({ ...this.summary, ...this.route, startTime: this.route?.startTime || this.summary?.startTime }) },
     title() { return this.route?.displayName && this.route.displayName !== this.routeId ? this.route.displayName : this.date.label },
+    statsSummary() { return routeStatsLabel(this.summary?.stats, this.metric) },
     replayable() { return !!this.segment && replayableSegment(this.segment) },
     job() { return this.exports.job?.routeId === this.routeId && this.exports.job.owned ? this.exports.job : null },
     canScanSegment() { return /^[a-f0-9]{8}--[a-f0-9]{10}$/.test(this.routeId) && this.segment?.files.rlog },
@@ -149,7 +153,8 @@ export const RouteWorkspace = {
       } catch (error) { this.error = error.message }
       finally { this.changingMode = false }
     },
-    async chooseSegment(number) {
+    // seconds: where in the segment's footage to start, when a moment was picked on the map
+    async chooseSegment(number, seconds = null) {
       if (this.changingMode || !this.route.segments.some(segment => segment.number === number)) return
       this.changingMode = true; this.error = ""
       try {
@@ -158,6 +163,7 @@ export const RouteWorkspace = {
         this.segmentNumber = number
         this.closeDetails()
         if (this.infoMode === "details") this.openDetails(next)
+        if (seconds !== null && this.viewMode === "footage") this.$nextTick(() => this.$refs.footage?.seekTo(seconds))
       } catch (error) { this.error = error.message }
       finally { this.changingMode = false }
     },
@@ -268,7 +274,7 @@ export const RouteWorkspace = {
   template: `<div class="gx-route-workspace">
     <header class="gx-route-workspace__header">
       <GxIconButton class="gx-route-workspace__back" label="Back to Routes" icon="bi-arrow-left" @click="$emit('back')" />
-      <div class="gx-route-workspace__identity"><h2>{{ title }}</h2><p class="gx-note"><template v-if="title !== date.label">{{ date.label }} · </template><template v-if="date.source">{{ date.source }} · </template><template v-if="route">{{ route.segments.length }} saved segments</template></p></div>
+      <div class="gx-route-workspace__identity"><h2>{{ title }}</h2><p class="gx-note"><template v-if="title !== date.label">{{ date.label }} · </template><template v-if="date.source">{{ date.source }} · </template><template v-if="route">{{ route.segments.length }} saved segments</template><template v-if="statsSummary"> · {{ statsSummary }}</template></p></div>
       <RecordingActions v-if="route && !remote" :recording="route" collapsed :unauthorized="unauthorized" @changed="managed" />
     </header>
     <GxState v-if="status === 'loading'" loading>Reading saved route…</GxState>
@@ -277,6 +283,10 @@ export const RouteWorkspace = {
       <details class="gx-card gx-panel">
         <summary>Get help with this drive</summary>
         <DrivingHelp :route-id="routeId" :segment="segment?.number ?? null" :connect="connect || ''" />
+      </details>
+      <details class="gx-card gx-panel" @toggle="mapOpen = $event.target.open">
+        <summary>Route map</summary>
+        <RouteMap v-if="mapOpen" :route-id="routeId" :active-segment="segment?.number ?? null" :available-segments="segmentNumbers" :unauthorized="unauthorized" @segment="chooseSegment" />
       </details>
       <GxNotice v-if="!route.inventoryComplete" tone="warn">{{ route.reason || 'Some route files could not be inspected.' }} Route downloads require a complete inventory.</GxNotice>
       <div class="gx-route-workspace__body">

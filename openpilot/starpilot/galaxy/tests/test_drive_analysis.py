@@ -354,6 +354,8 @@ class DriveAnalysisTest(unittest.TestCase):
     result = analyze_route(self.root, route, permitted=lambda: True)
     self.assertTrue(result['complete'], result)
     self.assertEqual(result['distanceMeters'], 12.5)
+    self.assertEqual(result['maxSpeedMps'], 10)  # 10 m/s held from 0.5 s to 1.5 s
+    self.assertEqual(result['movingSeconds'], 1.5)
     self.assertEqual(result['durationSeconds'], 1.5)
     self.assertEqual(result['engagedSeconds'], 1)
     self.assertAlmostEqual(result['engagedPercent'], 66.7)
@@ -363,6 +365,29 @@ class DriveAnalysisTest(unittest.TestCase):
     self.assertIsNone(result['model'])
     self.assertIsNone(result['aolSeconds'])
     self.assertIsNone(result['aolPercent'])
+
+  def test_moving_time_leaves_out_sitting_still(self):
+    def run(start, count, speed):
+      return [item for i in range(count) for item in self.sample(BASE + (start + i) * 500_000_000, speed, False)]
+    samples = run(0, 8, 0.0) + run(8, 2, 0.2) + run(10, 4, 20.0)  # 3.5 s parked, creeping, driving
+    route = selection(write(self.root, 0, [*samples, event('sentinel', BASE + 6_500_000_000, type='endOfRoute')]))
+    result = analyze_route(self.root, route, permitted=lambda: True)
+    self.assertTrue(result['complete'], result)
+    self.assertEqual(result['durationSeconds'], 6.5)
+    self.assertEqual(result['movingSeconds'], 2.0)  # 0.2 -> 20 m/s averages 10.1, then three pairs at 20
+
+  def test_gps_trace_is_collected_with_segment_numbers_from_the_same_decode(self):
+    def fix(stamp, north):
+      return event('gpsLocation', stamp, hasFix=True, latitude=41.1 + north * 1e-4, longitude=-74.1, speed=10.0,
+                   horizontalAccuracy=3.0)
+    first = [*self.sample(BASE, 10, False), fix(BASE + 1, 0), *self.sample(BASE + 500_000_000, 10, True),
+             fix(BASE + 500_000_001, 1), event('sentinel', BASE + 900_000_000, type='endOfSegment')]
+    second = [*self.sample(BASE + 1_000_000_000, 10, True), fix(BASE + 1_000_000_001, 2),
+              *self.sample(BASE + 1_500_000_000, 10, True), event('sentinel', BASE + 1_500_000_000, type='endOfRoute')]
+    route = selection(write(self.root, 0, first), write(self.root, 1, second))
+    result = analyze_route(self.root, route, permitted=lambda: True)
+    self.assertTrue(result['complete'], result)
+    self.assertEqual([(p[4], p[5]) for p in result['tracePoints']], [(0, 0), (1, 0), (1, 1)])  # state, segment
 
   def test_missing_sentinel_gap_and_noncontiguous_segments_are_incomplete(self):
     events = [*self.sample(BASE, 5, True), *self.sample(BASE + 2_000_000_000, 5, True)]
@@ -565,6 +590,28 @@ class DriveAnalysisTest(unittest.TestCase):
       result = analyze_route(self.root, route, permitted=lambda: True)
     self.assertFalse(result['complete'])
     self.assertIn('source changed', result['reason'].lower())
+
+
+
+class SustainedMaxTest(unittest.TestCase):
+  def test_one_sample_spike_does_not_set_top_speed(self):
+    top = drive_analysis.SustainedMax()
+    for i in range(30):  # 10 Hz, 3 s at 30 m/s with one 60 m/s glitch
+      top.add(BASE + i * 100_000_000, 60.0 if i == 15 else 30.0)
+    self.assertEqual(top.value, 30.0)
+
+  def test_needs_a_full_second_and_resets_on_gaps(self):
+    top = drive_analysis.SustainedMax()
+    for i in range(5):
+      top.add(BASE + i * 100_000_000, 40.0)
+    self.assertIsNone(top.value)  # 0.4 s only
+    top.reset()
+    for i in range(11):
+      top.add(BASE + 10_000_000_000 + i * 100_000_000, 20.0 + i)
+    self.assertEqual(top.value, 20.0)  # the slowest speed in the only full second
+    for i in range(11, 21):
+      top.add(BASE + 10_000_000_000 + i * 100_000_000, 31.0)
+    self.assertEqual(top.value, 30.0)  # 30 at 1.0 s is still in the window at 2.0 s
 
 
 if __name__ == '__main__':

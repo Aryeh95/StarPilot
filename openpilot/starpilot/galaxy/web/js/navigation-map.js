@@ -49,6 +49,9 @@ export class RasterMap {
     this.follow = true
     // Circles drawn over the map ({ latitude, longitude, radiusKm, stroke, fill }) and a tap callback (latitude, longitude).
     this.overlays = [];
+    // Lines drawn under the route ({ points, casing, color, size }) and dots ({ latitude, longitude, color, size }).
+    this.traces = [];
+    this.markers = [];
     this.onTap = null
     this.pointers = new Map()
     this.observer = new ResizeObserver(() => this.draw());
@@ -321,6 +324,12 @@ export class RasterMap {
       ctx.lineJoin = ctx.lineCap = 'round'
       ctx.strokeStyle = casing; ctx.lineWidth = size + 3; ctx.stroke()
       ctx.strokeStyle = color; ctx.lineWidth = size; ctx.stroke()
+    }
+    for (const trace of this.traces) if (trace.points?.length > 1) line(trace.points, trace.casing, trace.color, trace.size || 5)
+    for (const marker of this.markers) {
+      const [x, y] = pixel(marker)
+      ctx.beginPath(); ctx.arc(x, y, marker.size || 7, 0, Math.PI * 2)
+      ctx.fillStyle = marker.color; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke()
     }
     for (const choice of this.data.alternatives || []) {
       if (choice.index === this.data.selectedRoute || !choice.geometry?.length) continue

@@ -10,7 +10,7 @@ import { RouteWorkspace } from "./route-workspace.js"
 import { ReplayExportClient } from "./replay-export.js"
 import { replayableSegment } from "./replay.js"
 import { markRaw, shallowReactive } from "../vendor/vue/vue.esm-browser.js"
-import { validLocalHistory, hasVideo, routeMatchesSearch, routeDate, formatDuration } from "./recording-data.js"
+import { validLocalHistory, hasVideo, routeMatchesSearch, routeDate, formatDuration, routeStatsLabel } from "./recording-data.js"
 export * from "./recording-data.js"
 
 export class LocalHistoryFeed extends SnapshotFeed {
@@ -77,7 +77,7 @@ export const LocalRecordingsPage = {
       } catch {}  // The setup hint is optional; replay still tries a direct connection.
     },
     openExports() { if (bluetoothConnection()) this.exports.close(); else this.exports.open() },
-    hasVideo, replayableSegment, formatDuration,
+    hasVideo, replayableSegment, formatDuration, routeStatsLabel,
     openRoute(route, view = "footage") {
       this.entryMode = view
       this.lastRouteId = route.routeId
@@ -89,7 +89,7 @@ export const LocalRecordingsPage = {
   template: `
     <div class="gx-view gx-recordings">
       <BluetoothNotice v-if="bluetooth" feature="Local recordings and replay" />
-      <RouteWorkspace v-else-if="selectedRouteId && mode === 'local'" :key="selectedRouteId" :remote="remote" :route-id="selectedRouteId" :summary="selectedSummary" :initial-mode="entryMode" :unauthorized="unauthorized" :exports="exports" @back="go('/recordings')" @changed="refresh" />
+      <RouteWorkspace v-else-if="selectedRouteId && mode === 'local'" :key="selectedRouteId" :remote="remote" :route-id="selectedRouteId" :summary="selectedSummary" :metric="data?.isMetric === true" :initial-mode="entryMode" :unauthorized="unauthorized" :exports="exports" @back="go('/recordings')" @changed="refresh" />
       <div v-else ref="routeList" class="gx-recordings__browse">
       <header class="gx-settings__header gx-page-header"><div class="gx-recordings__heading"><h2>Routes</h2><span v-if="mode === 'local' && data" class="gx-note">{{ stats.count }} drives · ~{{ formatDuration(stats.minutes) }}</span></div><WikiHelp /></header>
       <GxState v-if="mode !== 'local'">Local recordings are unavailable in the offline preview.</GxState>
@@ -127,7 +127,7 @@ export const LocalRecordingsPage = {
             <article v-for="route in routeCards" :key="route.routeId" class="gx-recordings__row gx-list-row" :class="{'gx-recordings__row--preserved': route.preserved}">
               <button class="gx-recordings__drive" :data-route-id="route.routeId" :aria-label="'Open route ' + (route.displayName || route.date.label)" @click="openRoute(route)">
                 <span class="gx-recordings__name"><span class="gx-row__label"><span translate="no">{{ route.displayName !== route.routeId ? route.displayName : route.date.label }}</span></span><span v-if="route.preserved" class="gx-chip">Preserved</span></span>
-                <span class="gx-row__desc"><template v-if="route.displayName !== route.routeId">{{ route.date.label }} · </template>~{{ formatDuration(route.segmentCount) }}</span>
+                <span class="gx-row__desc"><template v-if="route.displayName !== route.routeId">{{ route.date.label }} · </template>~{{ formatDuration(route.segmentCount) }}<template v-if="route.stats"> · {{ routeStatsLabel(route.stats, data.isMetric) }}</template></span>
               </button>
               <span class="gx-note">{{ route.segmentCount }} {{ route.segmentCount === 1 ? "segment" : "segments" }}</span>
               <div class="gx-route-workspace__shortcuts"><button class="gx-btn gx-btn--tonal" :disabled="!route.segments.some(segment => hasVideo(segment.files))" @click="openRoute(route, 'footage')"><i class="bi bi-camera-video" aria-hidden="true"></i>Footage</button>

@@ -54,7 +54,7 @@ No docs build, sync, or network lookup is required; update this file when a wiki
 | --- | --- |
 | Home and Tools | Local status cards, navigation, theme, drawer, pinned tiles, and hash routes. |
 | System Monitor and Plots | Bounded local process/device and driving-message samples. Unavailable data stays unknown; leaving a page stops its polling. |
-| Logs and Routes | Crash-report previews and a shared route workspace for camera footage, driving UI replay, segment details, and scoped footage/replay/log downloads. |
+| Logs and Routes | Crash-report previews and a shared route workspace for camera footage, driving UI replay, a GPS route map, distance and speed statistics, segment details, and scoped footage/replay/log downloads. |
 | Software & Updates | Parked update controls and a newest-first version list. Installed and fully cached commits are marked; selecting a commit offers installation or download and installation. Initially shows up to two newer commits, the installed commit, and the previous installed commit. Collapsed gaps above and below the installed commit expand independently; older history remains available below the previous version. Each gap shows its own remaining count and reveals at most ten commits per click inside a scroll area bounded by the viewport. Release notes follow the selected installed or prepared version. |
 | Driving and Device Preferences | Saved settings through typed owners shared with native controls, including SLC, lateral and longitudinal tuning, conditional modes, display, cameras, and sounds. |
 | Vehicle Controls | One saved manual vehicle choice for the next start, or Auto for normal detection. |
@@ -177,6 +177,11 @@ Routes keep one selected segment across Footage and Replay with UI. Raw camera
 and log downloads use a complete selected-route inventory, bounded at 512 segments;
 the route list uses a smaller summary. Replay uses the existing parked-only owner,
 so native replay, browser preview, and export cannot run competing renderers.
+
+The route map draws a drive's GPS with the Navigation page's map provider. The parked drive
+analysis saves each drive's thinned trace beside the drive statistics, so the map opens
+without reading logs; a drive it has not analyzed yet is read from its logs while parked.
+A saved trace is ignored once its logs change and deleted once the drive's segments are gone.
 
 Replay exports render camera and UI together at normal speed, then stream-copy
 into a validated MP4. Segment exports end at the engine's recorded segment boundary;

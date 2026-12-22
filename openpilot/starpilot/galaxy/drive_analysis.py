@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ import time
 from openpilot.starpilot.flm.local_logs import DIR_FLAGS, FILE_FLAGS, MAX_COMPRESSED_BYTES, LocalLogUnavailable
 from openpilot.starpilot.flm.log_decode import LogDecodeCancelled, LogDecodeError, decode_segment
 from openpilot.starpilot.galaxy.lateral_stats import ControlSamples, aol_statistics
+from openpilot.starpilot.galaxy.gps_trace import resolve_segments, segment_scan
 from openpilot.starpilot.galaxy.drive_history import MAX_ROOT_ENTRIES, MAX_SEGMENT_ENTRIES, MAX_STATS_SEGMENTS_PER_ROUTE, SEGMENT_NAME
 from openpilot.starpilot.models.catalog import model_entries
 from openpilot.starpilot.models.receipt import logged_model_load
@@ -27,11 +29,38 @@ MAX_SPEED_MPS = 70.0
 # Route bytes are processed one bounded segment at a time, never concatenated.
 # Admit long recordings above the old 256 MiB cap without unbounded offroad work.
 MAX_ROUTE_COMPRESSED_BYTES = 1024 * 1024 * 1024
-ANALYSIS_VERSION = 8
+ANALYSIS_VERSION = 9
+TOP_SPEED_HOLD_S = 1.0
+MOVING_MPS = 0.5  # ~1 mph: slower is sitting still, not driving
 MAX_MODEL_METADATA_SECONDS = 4.0
 DISTRACTED_EVENT = 'driverDistracted2'
 UNRESPONSIVE_EVENT = 'driverUnresponsive3'
 LOGS = {'qlog.zst': 'zst', 'qlog.bz2': 'bz2', 'rlog.zst': 'zst', 'rlog.bz2': 'bz2'}
+
+
+class SustainedMax:
+  """The highest speed held for TOP_SPEED_HOLD_S of continuous samples, so one glitched sample can't set it."""
+  def __init__(self, hold_s: float = TOP_SPEED_HOLD_S):
+    self.hold_ns = int(hold_s * 1e9)
+    self.window: deque[tuple[int, float]] = deque()  # increasing speeds: the front is the window's minimum
+    self.start: int | None = None
+    self.value: float | None = None
+
+  def reset(self) -> None:
+    self.window.clear()
+    self.start = None
+
+  def add(self, stamp: int, speed: float) -> None:
+    if self.start is None:
+      self.start = stamp
+    while self.window and self.window[-1][1] >= speed:
+      self.window.pop()
+    self.window.append((stamp, speed))
+    while self.window[0][0] < stamp - self.hold_ns:
+      self.window.popleft()
+    if stamp - self.start >= self.hold_ns:
+      held = self.window[0][1]
+      self.value = held if self.value is None else max(self.value, held)
 
 
 class _Incomplete(Exception):
@@ -317,7 +346,7 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
                   allow_partial: bool = False) -> dict:
   """Return a complete route only when every selected source and sample span is sound."""
   result = {'routeId': route.get('routeId') if isinstance(route, dict) else None,
-            'startTime': None, 'endTime': None, 'distanceMeters': None, 'durationSeconds': None,
+            'startTime': None, 'endTime': None, 'distanceMeters': None, 'maxSpeedMps': None, 'movingSeconds': None, 'durationSeconds': None,
             'engagedSeconds': None, 'engagedPercent': None, 'aolSeconds': None, 'aolPercent': None, 'model': None,
             'distractedMoments': None, 'unresponsiveMoments': None,
             'complete': False, 'partial': False, 'reason': None, 'segmentCount': 0, 'analysisVersion': ANALYSIS_VERSION}
@@ -358,7 +387,9 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
     first_car = last_car = first_state = last_state = None
     previous_car = previous_state = None
     control_samples = ControlSamples()
-    distance = engaged = 0.0
+    distance = engaged = moving = 0.0
+    top_speed = SustainedMax()
+    trace_scans: list[tuple[int | None, dict | None]] = []
     car_pairs = state_pairs = 0
     coverage_gap = False
     end_of_route = False
@@ -398,6 +429,9 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
         # damaged frame, and never bridge a missing interior segment.
         omitted_tail = True
         break
+      # the route map's GPS, from the same decode (gpsLocation, carControl, selfdriveState and onroadEvents are retained)
+      segment_number = route['segments'][index].get('number', index)
+      trace_scans.append((segment_number if type(segment_number) is int else index, segment_scan(events)))
       segment_end = False
       for event in events:
         if not allowed():
@@ -447,15 +481,20 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
           if not math.isfinite(speed) or not -.5 <= speed <= MAX_SPEED_MPS or (last_car is not None and stamp <= last_car):
             coverage_gap = True
             previous_car = None
+            top_speed.reset()
             continue
           speed = max(0.0, speed)
           if previous_car is not None:
             delta = (stamp - previous_car[0]) / 1e9
             if delta > MAX_PAIR_SECONDS:
               coverage_gap = True
+              top_speed.reset()
             else:
               distance += (previous_car[1] + speed) * .5 * delta
+              if (previous_car[1] + speed) * .5 > MOVING_MPS:
+                moving += delta
               car_pairs += 1
+          top_speed.add(stamp, speed)
           first_car = stamp if first_car is None else first_car
           last_car = stamp
           previous_car = stamp, speed
@@ -523,6 +562,9 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
       result['unresponsiveMoments'] = unresponsive
     if car_pairs and not coverage_gap:
       result['distanceMeters'] = round(distance, 2)
+      result['movingSeconds'] = round(min(moving, duration), 3)
+    if top_speed.value is not None:
+      result['maxSpeedMps'] = round(top_speed.value, 2)
     if state_pairs and not coverage_gap:
       result['engagedSeconds'] = round(min(engaged, duration), 3)
       result['engagedPercent'] = round(min(engaged, duration) / duration * 100, 1)
@@ -544,6 +586,11 @@ def analyze_route(root: Path, route: dict, *, permitted: Callable[[], bool], pre
     result['partial'] = not result['complete']
     if result['partial']:
       result['reason'] = 'Recorded portion only; final segment unreadable' if omitted_tail else 'End of route was not recorded'
+    trace_points, trace_events = resolve_segments(trace_scans)
+    if trace_points:
+      result['tracePoints'] = trace_points
+      result['traceEvents'] = trace_events
+      result['analyzedSegments'] = list(names[:len(trace_scans)])
     return result
   except (_Incomplete, LocalLogUnavailable, LogDecodeError, OSError, ValueError) as error:
     result['reason'] = str(error) or 'Route analysis unavailable'
